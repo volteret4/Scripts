@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
 # Script Name: arrancar_servidor.sh
-# Description: Pregunta qué arrancar en el servidor (P: Proxmox, W: Windows) y se lo pide a pepecono,
-#              que es quien lo arranca (está 24/7; el móvil usa su web en http://192.168.1.133:8781).
+# Description: Pregunta qué hacer con el servidor (P: Proxmox, W: Windows, A: Apagar) y se lo pide a pepecono,
+#              que es quien lo arranca o lo apaga (está 24/7; el móvil usa su web en http://192.168.1.133:8781).
 #              Desde una terminal pregunta ahí; sin terminal (atajo de awesomewm) usa un popup de rofi.
-#              Windows se elige solo para ese arranque: al reiniciarlo vuelve Proxmox.
-# Uso:         arrancar_servidor.sh [proxmox|windows]
+#              Apagar apaga el sistema que esté encendido (Proxmox o Windows), siempre tras confirmar.
+# Uso:         arrancar_servidor.sh [proxmox|windows|apagar]
 #
 set -uo pipefail
 
@@ -29,24 +29,25 @@ die() {
     exit 1
 }
 
-# Con -auto-select basta una tecla: cada opción tiene una inicial que no aparece en la otra
+# Con -auto-select y -matching prefix basta una tecla: cada opción empieza por una letra distinta
 popup() {
     local prompt="$1"
     shift
-    printf '%s\n' "$@" | rofi -dmenu -i -auto-select -no-custom -l "$#" -p "$prompt" 2>/dev/null
+    printf '%s\n' "$@" | rofi -dmenu -i -matching prefix -auto-select -no-custom -l "$#" -p "$prompt" 2>/dev/null
 }
 
 ask_target() {
     local answer
     if has_tty; then
-        read -r -n 1 -p "¿Qué arrancar? [P]roxmox / [W]indows: " answer
+        read -r -n 1 -p "¿Servidor? [P]roxmox / [W]indows / [A]pagar: " answer
         echo
     else
-        answer=$(popup "Arrancar servidor" "Proxmox" "Windows")
+        answer=$(popup "Servidor" "Proxmox" "Windows" "Apagar")
     fi
     case "${answer,,}" in
         p*) echo "proxmox" ;;
         w*) echo "windows" ;;
+        a*) echo "apagar" ;;
     esac
 }
 
@@ -78,9 +79,13 @@ run_remote() {
 
 target="${1:-$(ask_target)}"
 [[ -z "$target" ]] && { echo "Cancelado"; exit 0; }
-[[ "$target" == "proxmox" || "$target" == "windows" ]] || die "Destino no válido: $target (usa proxmox o windows)"
+case "$target" in
+    proxmox | windows) pedido="arranque $target"; accion="arrancar $target" ;;
+    apagar) pedido="apague el servidor"; accion="apagar el servidor" ;;
+    *) die "Destino no válido: $target (usa proxmox, windows o apagar)" ;;
+esac
 
-info "Pidiendo a pepecono que arranque $target..."
+info "Pidiendo a pepecono que $pedido..."
 run_remote "$target"
 
 if [[ "$exit_code" == "$EXIT_NEEDS_CONFIRM" ]]; then
@@ -91,5 +96,5 @@ fi
 case "$exit_code" in
     0) ;;
     255) die "No se puede conectar con pepecono por SSH" ;;
-    *) die "pepecono no ha podido arrancar $target (código $exit_code)" ;;
+    *) die "pepecono no ha podido $accion (código $exit_code)" ;;
 esac

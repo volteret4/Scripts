@@ -4,14 +4,15 @@
 # Description: Arranca el servidor de 192.168.1.222 en Proxmox o en Windows desde pepecono (24/7).
 #              Lo llaman el atajo de awesomewm (por SSH) y la web del móvil (servidor_web.py).
 #              Cada paso sale por stdout y el resultado final se avisa por Telegram.
-#              Windows se elige solo para ese arranque: al reiniciarlo vuelve Proxmox.
+#              Windows es el arranque por defecto; Proxmox se marca solo para ese arranque.
 # Uso:         arrancar_servidor.sh estado
-#              arrancar_servidor.sh proxmox|windows [--forzar]
-#              Sin --forzar no reinicia un sistema que ya esté encendido (sale con código 3).
+#              arrancar_servidor.sh proxmox|windows|apagar [--forzar]
+#              Sin --forzar no reinicia ni apaga un sistema que ya esté encendido (sale con código 3).
 #
 set -uo pipefail
 
 HOST="192.168.1.222"
+MAC="74:56:3C:5D:E6:1D"
 PORT_PROXMOX=2288
 PORT_WINDOWS=22
 WAKE_SCRIPT="$HOME/Scripts/kopia/wake_proxmox.sh"
@@ -20,6 +21,7 @@ REMOTE_CMD="/usr/local/sbin/reboot-to-windows"
 LOGIN_TRIES=36
 BOOT_TRIES=60
 SLEEP_BETWEEN=5
+DESTINO_FILE="$HOME/.cache/servidor_destino"   # lo mira wake_proxmox.sh para no quitar Windows a quien lo acaba de pedir
 LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/arrancar_servidor.lock"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=8)
 EXIT_NEEDS_CONFIRM=3
@@ -83,7 +85,24 @@ wait_proxmox_login() {
 wake_server() {
     local output
     info "Enviando WOL..."
-    output=$("$WAKE_SCRIPT") || die "No arranca con WOL: $output"
+    output=$(WAKE_FORZAR="${1:-0}" "$WAKE_SCRIPT")
+    case $? in
+        0) ;;
+        75) die "Windows está en uso (${output##*EN_USO: }); usa --forzar si quieres quitarlo" ;;
+        *) die "No arranca con WOL: $output" ;;
+    esac
+}
+
+# Espera a que responda cualquiera de los dos sistemas tras un WOL
+wake_any() {
+    local i
+    info "Enviando WOL..."
+    for ((i = 1; i <= BOOT_TRIES * 2; i++)); do
+        [[ "$(estado)" != "apagado" ]] && return 0
+        ((i % 4 == 1)) && wakeonlan "$MAC" >/dev/null
+        sleep "$SLEEP_BETWEEN"
+    done
+    die "No arranca con WOL"
 }
 
 needs_confirm() {
@@ -92,19 +111,15 @@ needs_confirm() {
 }
 
 start_proxmox() {
-    local status
     case "$(estado)" in
         proxmox) done_ok "Proxmox ya está encendido" ;;
         windows)
             $FORCE || needs_confirm "Windows encendido: ¿reiniciar en Proxmox?"
-            info "Reiniciando Windows..."
-            # 255 es normal si el reinicio corta la conexión
-            ssh "${SSH_OPTS[@]}" windows 'shutdown /r /t 0' 2>/dev/null
-            status=$?
-            ((status == 0 || status == 255)) || die "No se ha podido reiniciar Windows (código $status)"
+            info "Reiniciando Windows en Proxmox..."
+            wake_server 1
             wait_port "$PORT_PROXMOX" || die "Proxmox no responde tras reiniciar Windows"
             ;;
-        apagado) wake_server ;;
+        apagado) if $FORCE; then wake_server 1; else wake_server; fi ;;
     esac
     done_ok "Proxmox ya responde"
 }
@@ -115,7 +130,11 @@ start_windows() {
         windows) done_ok "Windows ya está encendido" ;;
         # Ya encendido: el reinicio pararía las máquinas virtuales en marcha
         proxmox) $FORCE || needs_confirm "Proxmox encendido: ¿reiniciar en Windows?" ;;
-        apagado) wake_server ;;
+        apagado)
+            wake_any
+            # Lo normal: arranca Windows directamente. Si la placa hubiera cambiado el orden, sale Proxmox
+            if [[ "$(estado)" == "windows" ]]; then done_ok "Windows ya responde"; fi
+            ;;
     esac
 
     wait_proxmox_login
@@ -130,6 +149,35 @@ start_windows() {
     done_ok "Windows ya responde"
 }
 
+# Apaga el sistema que esté encendido, sea Proxmox o Windows
+start_apagar() {
+    local actual status
+    actual=$(estado)
+    case "$actual" in
+        apagado) done_ok "El servidor ya está apagado" ;;
+        proxmox)
+            $FORCE || needs_confirm "Proxmox encendido: ¿apagarlo?"
+            info "Apagando Proxmox..."
+            ssh "${SSH_OPTS[@]}" proxmox sudo -n systemctl poweroff 2>/dev/null
+            status=$?
+            ;;
+        windows)
+            $FORCE || needs_confirm "Windows encendido: ¿apagarlo?"
+            info "Apagando Windows..."
+            ssh "${SSH_OPTS[@]}" windows "shutdown /s /t 0" 2>/dev/null
+            status=$?
+            ;;
+    esac
+    # 255 es normal si el apagado corta la conexión
+    ((status == 0 || status == 255)) || die "No se ha podido apagar $actual (código $status)"
+    local i
+    for ((i = 1; i <= BOOT_TRIES; i++)); do
+        [[ "$(estado)" == "apagado" ]] && done_ok "Servidor apagado ($actual)"
+        sleep "$SLEEP_BETWEEN"
+    done
+    die "$actual sigue respondiendo tras pedir el apagado"
+}
+
 target="${1:-}"
 FORCE=false
 [[ "${2:-}" == "--forzar" ]] && FORCE=true
@@ -139,7 +187,7 @@ if [[ "$target" == "estado" ]]; then
     exit 0
 fi
 
-[[ "$target" == "proxmox" || "$target" == "windows" ]] || { echo "Uso: $0 estado | proxmox|windows [--forzar]"; exit 2; }
+[[ "$target" == "proxmox" || "$target" == "windows" || "$target" == "apagar" ]] || { echo "Uso: $0 estado | proxmox|windows|apagar [--forzar]"; exit 2; }
 
 # Sin token, el arranque funciona igual pero no avisa por Telegram
 eval "$(sops --decrypt "$ENV_FILE" 2>/dev/null)" || true
@@ -148,4 +196,6 @@ eval "$(sops --decrypt "$ENV_FILE" 2>/dev/null)" || true
 exec 9>"$LOCK_FILE"
 flock -n 9 || { echo "ERROR: Ya hay un arranque en curso"; exit 1; }
 
+mkdir -p "${DESTINO_FILE%/*}"
+echo "$target" > "$DESTINO_FILE"
 "start_$target"
