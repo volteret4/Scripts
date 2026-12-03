@@ -24,6 +24,7 @@ Tokens: ~/Scripts/.secrets/telegram.yaml (líneas «NOMBRE: token»), o TG_RUN_T
 Solo usa la biblioteca estándar.
 """
 import argparse
+import json
 import html
 import os
 import re
@@ -93,6 +94,25 @@ def recortar(texto, maximo):
     return texto if len(texto) <= maximo else "…\n" + texto[-maximo:]
 
 
+def guardar_historial(nombre, inicio, seg, codigo, estado, lineas):
+    """Añade la ejecución a ~/.local/state/tg_run/NOMBRE.jsonl (lo lee la web «programadas»)."""
+    try:
+        carpeta = os.path.expanduser("~/.local/state/tg_run")
+        os.makedirs(carpeta, exist_ok=True)
+        ruta = os.path.join(carpeta, re.sub(r"[^\w.-]", "_", nombre) + ".jsonl")
+        reg = {"inicio": int(inicio), "fin": int(inicio + seg), "rc": codigo, "estado": estado,
+               "salida": "\n".join(lineas[-200:])[-30000:]}
+        with open(ruta, "a", encoding="utf-8") as f:
+            f.write(json.dumps(reg, ensure_ascii=False) + "\n")
+        if os.path.getsize(ruta) > 3_000_000:
+            ultimas = open(ruta, encoding="utf-8").read().splitlines()[-150:]
+            with open(ruta + ".tmp", "w", encoding="utf-8") as f:
+                f.write("\n".join(ultimas) + "\n")
+            os.replace(ruta + ".tmp", ruta)
+    except OSError as e:
+        print(f"[tg_run] historial: {e}", file=sys.stderr)
+
+
 def main():
     if "--" not in sys.argv:
         print(__doc__, file=sys.stderr)
@@ -136,6 +156,7 @@ def main():
     if tb:
         malas = lineas[tb[-1]:]
     estado = "❌" if codigo != 0 else ("⚠️" if malas else "✅")
+    guardar_historial(a.nombre, inicio, seg, codigo, estado, lineas)
     if estado == "✅" and a.solo_errores:
         return codigo
 
