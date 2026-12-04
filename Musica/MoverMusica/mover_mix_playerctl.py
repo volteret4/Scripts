@@ -46,6 +46,12 @@ AIRSONIC_CLIENT = "mover_mix_script"
 # no conoce #AGREGADA y subiría estas listas a YouTube en su pasada nocturna
 AGREGADAS_ACTIVAS = False
 
+# Carpeta de Navidrome (fork con carpetas de playlists) donde van las de Mix.
+# Cada .m3u lleva "#CARPETA:<ruta>" y sync_mix_playlists.py (pepecono) la archiva ahí:
+# DJ/<supergénero> para un supergénero, sus subgéneros y su _todo, DJ para las
+# carpetas planas y DJ/Agregadas para las de PLAYLISTS_AGREGADAS.
+CARPETA_NAVIDROME = "DJ"
+
 # Playlists y cajones que juntan varias carpetas de Mix, con sus subcarpetas
 PLAYLISTS_AGREGADAS = {
     "ELECTRONICA": ["Techno", "6_house", "idm", "N_DnB", "breaks", "dance", "Electro",
@@ -1486,7 +1492,7 @@ class MusicMover:
         except:
             return ""
 
-    def _write_playlist(self, name, folder_path, recursive=True):
+    def _write_playlist(self, name, folder_path, recursive=True, carpeta=CARPETA_NAVIDROME):
         """Escribir un .m3u con las canciones de folder_path.
 
         recursive=True (por defecto): recorre subcarpetas también (así
@@ -1496,9 +1502,11 @@ class MusicMover:
         supergénero (TECHNO), que no debe incluir lo que ya vive en sus
         subgéneros (techno_acid, techno_dub...), cada uno con su propia
         playlist aparte.
+        carpeta: ruta de carpetas de Navidrome, en la línea #CARPETA.
         """
         playlist_file = os.path.join(self.mixxx_path, f"{name}.m3u")
         with open(playlist_file, 'w') as f:
+            f.write(f"#CARPETA:{carpeta}\n")
             if recursive:
                 walker = os.walk(folder_path)
             else:
@@ -1516,7 +1524,7 @@ class MusicMover:
                         rel_path = os.path.relpath(file_path, self.mixxx_path)
                         f.write(f"{rel_path}\n")
 
-    def _write_aggregate(self, name, folders):
+    def _write_aggregate(self, name, folders, carpeta=f"{CARPETA_NAVIDROME}/Agregadas"):
         """Escribir un .m3u que junta varias carpetas de Mix con todo lo que tienen dentro.
 
         La marca #AGREGADA de la primera línea la usa yt_sync_mixxx.py para no
@@ -1536,6 +1544,7 @@ class MusicMover:
                 )
         with open(os.path.join(self.mixxx_path, f"{name}.m3u"), 'w') as f:
             f.write("#AGREGADA\n")
+            f.write(f"#CARPETA:{carpeta}\n")
             f.writelines(f"{track}\n" for track in sorted(tracks))
 
     def update_playlists(self):
@@ -1558,12 +1567,13 @@ class MusicMover:
 
             for top, children in self.get_folder_tree().items():
                 top_path = os.path.join(self.mixxx_path, top)
-                self._write_playlist(top, top_path, recursive=not children)
+                carpeta = f"{CARPETA_NAVIDROME}/{top}" if children else CARPETA_NAVIDROME
+                self._write_playlist(top, top_path, recursive=not children, carpeta=carpeta)
                 if children:
                     for child in children:
-                        self._write_playlist(child, os.path.join(top_path, child))
+                        self._write_playlist(child, os.path.join(top_path, child), carpeta=carpeta)
                     if AGREGADAS_ACTIVAS:
-                        self._write_aggregate(f"{top}_todo", [top])
+                        self._write_aggregate(f"{top}_todo", [top], carpeta=carpeta)
 
             if AGREGADAS_ACTIVAS:
                 for name, folders in PLAYLISTS_AGREGADAS.items():
