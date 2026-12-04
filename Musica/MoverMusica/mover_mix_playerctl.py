@@ -2052,9 +2052,18 @@ class FolderSelectionDialog(QDialog):
             """)
             self.duplicatesLayout.addWidget(expected_label)
 
-        # Existentes en Mix: cabecera con el número y una línea por archivo,
-        # dentro de un scroll de altura limitada
-        if self.duplicates:
+        # Panel de calidad y versiones: esta canción y lo que ya hay en Mix, con escucha,
+        # volumen, misma grabación u otra versión, y búsquedas si el fichero está mal
+        try:
+            from panel_calidad import PanelCalidad
+            self.panel_calidad = PanelCalidad(self.track_info, self.duplicates, self.mixxx_path)
+            self.duplicatesLayout.addWidget(self.panel_calidad)
+        except Exception as e:
+            print(f"Panel de calidad no disponible: {e}")
+            self.panel_calidad = None
+
+        # Sin panel: la lista de antes
+        if self.duplicates and self.panel_calidad is None:
             artist_names = MusicMover._artist_names(self.track_info.get('artist', ''))
 
             def same_artist(path):
@@ -2103,6 +2112,12 @@ class FolderSelectionDialog(QDialog):
             self.copyButton.setVisible(True)
             # Regla: solo se mueve lo que ya está en Mix (reordenar); los discos nunca se tocan
             self.moveButton.setVisible(self.reclassify_mode)
+
+    def done(self, result):
+        panel = getattr(self, 'panel_calidad', None)
+        if panel is not None:
+            panel.cerrar()
+        super().done(result)
 
     def setup_mix_stats(self):
         """'Artista en Mix: techno_minimal (3), Disco (2)' y lo mismo del sello."""
@@ -2212,6 +2227,40 @@ class FolderSelectionDialog(QDialog):
         self.setWindowTitle("Mover música - Tokyo Night")
         self.populate_folders()
 
+    def folder_suggestions(self):
+        """{carpeta del nivel actual: (tipo, n)}: dónde están ya el artista ('artist') o el
+        sello ('label') en Mix. En el nivel de arriba cuenta todo lo de cada supergénero."""
+        found = {}
+        for kind in ('label', 'artist'):  # el artista manda sobre el sello
+            counts = {}
+            for folder, n in self.mix_stats.get(kind) or []:
+                parts = [x for x in str(folder).replace('\\', '/').split('/') if x]
+                if not parts:
+                    continue
+                if self.current_level == 'top':
+                    name = parts[0]
+                elif len(parts) > 1 and parts[0].lower() == (self.current_supergenre or '').lower():
+                    name = parts[1]
+                else:
+                    continue
+                counts[name.lower()] = counts.get(name.lower(), 0) + n
+            for item in self.get_display_items():
+                if item.lower() in counts:
+                    found[item] = (kind, counts[item.lower()])
+        return found
+
+    def suggestion_style(self, item):
+        kind, n = self.suggestions.get(item, (None, 0))
+        if not kind:
+            return ""
+        if kind == 'artist':
+            top = max((c for k, c in self.suggestions.values() if k == 'artist'), default=0)
+            if n == top:
+                return ("background-color: #2f3d2a; border: 3px solid #9ece6a; border-radius: 8px;"
+                        "color: #ffffff; font-weight: bold;")
+            return "border: 2px solid #73a14d; border-radius: 8px;"
+        return "border: 2px dashed #bb9af7; border-radius: 8px;"
+
     def populate_folders(self):
         """Poblar el grid de carpetas del nivel actual (supergéneros o
         subgéneros de uno concreto)."""
@@ -2222,6 +2271,7 @@ class FolderSelectionDialog(QDialog):
 
         self.pending_keys = ""
         self.current_buttons = {}
+        self.suggestions = self.folder_suggestions()
 
         items = self.get_display_items()
         strip_prefix = self.current_supergenre if self.current_level == 'sub' else None
@@ -2246,7 +2296,13 @@ class FolderSelectionDialog(QDialog):
             label = f"{item} ({', '.join(hotkey) if len(hotkey) > 1 else hotkey})"
             if self.is_supergenre(item):
                 label += " ->"
+            kind, n = self.suggestions.get(item, (None, 0))
+            if kind:
+                label += f"  · {n}"
             btn = QPushButton(label)
+            if kind:
+                btn.setToolTip(f"{n} canción{'es' if n != 1 else ''} del {'artista' if kind == 'artist' else 'sello'} aquí")
+            btn.setStyleSheet(self.suggestion_style(item))
             btn.clicked.connect(lambda checked, f=item: self.activate_item(f))
             btn.setMinimumHeight(50)
             btn.setMinimumWidth(130)
@@ -2269,7 +2325,7 @@ class FolderSelectionDialog(QDialog):
         for item, btn in self.current_buttons.items():
             code = self.current_hotkeys.get(item, "")
             if not self.pending_keys:
-                btn.setStyleSheet("")
+                btn.setStyleSheet(self.suggestion_style(item))
             elif code.startswith(self.pending_keys):
                 btn.setStyleSheet(
                     "background-color: #565f89; border: 3px solid #7aa2f7;"

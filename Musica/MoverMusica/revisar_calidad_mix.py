@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""Revisión de calidad de Mix: ficheros rotos o cortados, FLAC falsos (sacados de un MP3/AAC),
+lossy de poca calidad y canciones con el volumen muy por debajo del resto de su carpeta.
+Para cada una busca otra copia mejor (misma canción y duración) en la biblioteca de moode
+(Navidrome, vía mover_mix de pepecono) y en temp de moode (descargas de qBittorrent y
+Soulseek). Si no hay, deja enlaces para buscarla (Orpheus, Nicotine+, spotyloader).
+Incluye las canciones apuntadas desde el diálogo («Apuntar para buscar mejor versión»).
+
+Solo lee y propone: no cambia nada. Escribe un informe HTML (con reproductores para
+comparar el de Mix con el candidato) y un resumen por la salida estándar.
+
+  revisar_calidad_mix.py                  # una pasada (la primera analiza toda Mix: ~45 min)
+  revisar_calidad_mix.py --notificar      # para cron: aviso de escritorio si hay novedades
+Lo ya analizado queda en caché (~/.cache/mover_mix/calidad.sqlite): las pasadas siguientes
+solo miden lo nuevo o cambiado.
+"""
+import argparse
+import html
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import time
+import unicodedata
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import calidad_audio as ca  # noqa: E402
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+MIX_POR_DEFECTO = next((p for p in ("/mnt/windows/Mix", "/mnt/NFS/moode/Mixxx") if os.path.isdir(p)), None)
+TEMP_POR_DEFECTO = [p for p in ("/mnt/NFS/moode/temp", "/mnt/NFS/lidarr/torrents_backup") if os.path.isdir(p)]
+INFORME = os.path.expanduser("~/.cache/mover_mix/revision_calidad.html")
+ESTADO = os.path.expanduser("~/.cache/mover_mix/revision_calidad.json")
+PENDIENTES = os.path.expanduser("~/.local/share/mover_mix/buscar_mejor_version.json")
+VOLUMEN_BAJO_LU = 6.0     # por debajo de la mediana de su carpeta (los géneros suenan distinto)
+MIN_CARPETA = 6           # canciones con volumen medido para fiarse de la mediana
+MISMA_DURACION = 10       # s: más diferencia es otro edit, no otra copia de la misma
+
+
+# ── utilidades ────────────────────────────────────────────────────────────────
+
+def norm(s):
+    s = unicodedata.normalize('NFKD', s or '')
+    s = ''.join(c for c in s if not unicodedata.combining(c)).casefold()
+    return ' '.join(re.sub(r'[^\w]+', ' ', s).split())
+
+
+def titulo_base(t):
+    """Título sin «(Remastered 2011)», «- 2009 Remaster» ni «[Bonus]»: para comparar."""
+    t = re.sub(r'\s*[\(\[][^\)\]]*(remaster|bonus|version|edit\b|mono|stereo)[^\)\]]*[\)\]]', '', t or '', flags=re.I)
+    t = re.sub(r'\s+-\s+.*remaster.*$', '', t, flags=re.I)
+    return norm(t)
+
+
+def artistas(a):
+    return {norm(x) for x in re.split(r',|&|\bfeat\.?|\bft\.?|\bwith\b|\bvs\.?|;|/', a or '', flags=re.I) if norm(x)}
+
+
+def etiquetas(path):
+    return ca.etiquetas(path)
+
+
+def ficheros(raiz):
+    for root, dirs, files in os.walk(raiz):
+        dirs[:] = [d for d in dirs if not d.startswith('.')]
+        for f in files:
+            if f.lower().endswith(ca.AUDIO_EXTS) and not f.startswith('.'):
+                yield os.path.join(root, f)
+
+
+def env(clave):
+    if os.environ.get(clave):
+        return os.environ[clave]
+    try:
+        for line in open(os.path.join(AQUI, '.env')):
+            k, _, v = line.strip().partition('=')
+            if k == clave:
+                return v.strip().strip('"\'')
+    except OSError:
+        pass
+    return ''
+
+
+def buscar_biblioteca(artist, title, length):
+    """Copias en la biblioteca de moode según Navidrome (servicio mover_mix de pepecono)."""
+    url, token = env('MOVER_MIX_URL') or 'http://192.168.1.133:8786', env('MOVER_MIX_TOKEN')
+    if not token:
+        return []
+    import requests
+    try:
+        r = requests.get(f"{url.rstrip('/')}/api/lookup", headers={'X-Token': token}, timeout=30,
+                         params={'artist': artist, 'title': title, **({'length': length} if length else {})})
+        r.raise_for_status()
+        return [p for p in r.json().get('biblioteca', []) if os.path.isfile(p)]
+    except Exception as e:
+        print(f"  (sin consulta a Navidrome: {e})", file=sys.stderr)
+        return []
+
+
+def enlaces_busqueda(artist, title):
+    q = urllib.parse.urlencode({'artistname': artist or '', 'filelist': title or '', 'order_by': 'seeders'})
+    return {'orpheus': f"https://orpheus.network/torrents.php?{q}", 'texto': f"{artist} {title}".strip()}
+
+
+# ── revisión ──────────────────────────────────────────────────────────────────
+
+def analizar_todo(paths, workers, etiqueta):
+    out, hechos, t0 = {}, 0, time.time()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {pool.submit(ca.analizar, p): p for p in paths}
+        for f in as_completed(futs):
+            p = futs[f]
+            try:
+                out[p] = f.result()
+            except Exception as e:
+                out[p] = {'path': p, 'problemas': [('error', f"no se pudo analizar: {e}")]}
+            hechos += 1
+            if sys.stderr.isatty() and (hechos % 50 == 0 or hechos == len(paths)):
+                print(f"\r  {etiqueta}: {hechos}/{len(paths)} ({time.time() - t0:.0f} s)", end='', file=sys.stderr)
+    if sys.stderr.isatty() and paths:
+        print(file=sys.stderr)
+    return out
+
+
+def volumen_bajo(datos, mix):
+    """{path: texto} de las que suenan muy por debajo de la mediana de su carpeta."""
+    por_carpeta = {}
+    for p, d in datos.items():
+        v = ca.volumen(d)
+        if v is not None and not any(t in ('error', 'cortada') for t, _ in d.get('problemas', [])):
+            por_carpeta.setdefault(os.path.dirname(p), []).append((p, v))
+    out = {}
+    for carpeta, vals in por_carpeta.items():
+        if len(vals) < MIN_CARPETA:
+            continue
+        med = statistics.median(v for _, v in vals)
+        for p, v in vals:
+            if v <= med - VOLUMEN_BAJO_LU:
+                out[p] = (f"volumen bajo: {v:+.1f} LUFS en las partes fuertes, {med - v:.1f} LU por debajo de "
+                          f"la mediana de {os.path.relpath(carpeta, mix)} ({med:+.1f})")
+    return out
+
+
+def indice_temp(raices):
+    """[(path, artistas, título base)] de las descargas, por etiquetas o por el nombre."""
+    idx = []
+    for raiz in raices:
+        for p in ficheros(raiz):
+            t = etiquetas(p)
+            artist, title = t.get('artist', ''), t.get('title', '')
+            if not title:
+                stem = re.sub(r'^\d+\s*[-.]\s*', '', os.path.splitext(os.path.basename(p))[0])
+                artist, _, title = stem.rpartition(' - ') if ' - ' in stem else ('', '', stem)
+            if not artist:
+                artist = os.path.basename(os.path.dirname(p)).split(' - ')[0]
+            idx.append((p, artistas(artist), titulo_base(title)))
+    return idx
+
+
+def error_airsonic(path):
+    """Ruta original que pedía una descarga fallida de Airsonic guardada como canción (un
+    JSON «subsonic-response» con extensión de audio), o None."""
+    try:
+        if os.path.getsize(path) > 4096:
+            return None
+        data = json.load(open(path, encoding='utf-8', errors='replace'))
+        msg = data['subsonic-response']['error']['message']
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return msg if msg.lower().endswith(ca.AUDIO_EXTS) else None
+
+
+def ruta_moode(ruta_airsonic):
+    """/music/temp/... de Airsonic -> /mnt/NFS/moode/temp/... (o la biblioteca) si existe."""
+    rel = ruta_airsonic.split('/music/', 1)[-1]
+    for base in ("/mnt/NFS/moode", "/mnt/NFS/moode/moode"):
+        p = os.path.join(base, rel)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def candidatos(path, d, idx_temp, usar_navidrome):
+    t = etiquetas(path)
+    artist, title = t.get('artist', ''), t.get('title', '')
+    original = error_airsonic(path)
+    if original:
+        carpeta = os.path.basename(os.path.dirname(original))
+        artist = carpeta.split(' - ')[0]
+        title = re.sub(r'^\d+\s*[-.]\s*', '', os.path.splitext(os.path.basename(original))[0])
+    if not title:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        artist, _, rest = stem.partition(' - ')
+        title = re.sub(r'\s*\(\d{4}.*$', '', rest)
+    arts, tit = artistas(artist), titulo_base(title)
+    found = []
+    if tit:
+        found += [p for p, a, t in idx_temp if t == tit and (a & arts or not a)]
+    if usar_navidrome and artist and title:
+        found += buscar_biblioteca(artist, title, None)
+    if original and ruta_moode(original):
+        found.insert(0, ruta_moode(original))
+    seen, out = set(), []
+    for p in found:
+        rp = os.path.realpath(p)
+        if rp not in seen and rp != os.path.realpath(path):
+            seen.add(rp)
+            out.append(p)
+    return artist, title, out
+
+
+def revisar(args):
+    mix = args.mix.rstrip('/')
+    print(f"Mix: {mix}")
+    paths = list(ficheros(mix))
+    datos = analizar_todo(paths, args.workers, "Mix")
+    bajos = volumen_bajo(datos, mix)
+
+    # Qué revisar: problemas del fichero, volumen bajo y lo apuntado desde el diálogo
+    revisar = {}
+    for p, d in datos.items():
+        motivos = [txt for _, txt in d.get('problemas', [])]
+        original = error_airsonic(p) if motivos else None
+        if original:
+            motivos = [f"no es audio: es un error de Airsonic al descargar «{original}»"]
+        if p in bajos:
+            motivos.append(bajos[p])
+        if motivos:
+            revisar[p] = motivos
+    try:
+        apuntadas = json.load(open(PENDIENTES))
+    except (OSError, ValueError):
+        apuntadas = []
+    for a in apuntadas:
+        p = a.get('path') or ''
+        if p and os.path.isfile(p):
+            revisar.setdefault(p, []).extend(f"apuntada el {a.get('fecha', '?')}: {m}" for m in a.get('motivos', []))
+
+    print(f"{len(paths)} ficheros en Mix · {len(revisar)} para revisar · buscando otras copias…")
+    idx = indice_temp(args.temp)
+    filas = []
+    for p in sorted(revisar, key=str.casefold):
+        d = datos.get(p) or ca.analizar(p)
+        artist, title, cands = candidatos(p, d, idx, not args.sin_navidrome)
+        cands_d = analizar_todo(cands, args.workers, "candidatos") if cands else {}
+        propuestas = []
+        for c, cd in cands_d.items():
+            if cd.get('md5') and cd.get('md5') == d.get('md5'):
+                continue  # la misma grabación: no arregla nada
+            if d.get('duracion') and cd.get('duracion') and abs(d['duracion'] - cd['duracion']) > MISMA_DURACION:
+                continue
+            if ca.mejor(cd, d):
+                propuestas.append(cd)
+        propuestas.sort(key=lambda x: (len(x.get('problemas', [])), -(ca.volumen(x) or -99)))
+        filas.append({'path': p, 'rel': os.path.relpath(p, mix), 'artist': artist, 'title': title,
+                      'motivos': revisar[p], 'datos': d, 'propuestas': propuestas,
+                      'buscar': enlaces_busqueda(artist, title)})
+    return mix, len(paths), filas
+
+
+# ── informe ───────────────────────────────────────────────────────────────────
+
+def _audio(path):
+    return f"<audio controls preload='none' src='{html.escape('file://' + urllib.parse.quote(path))}'></audio>"
+
+
+def informe_html(mix, total, filas, destino):
+    con = [f for f in filas if f['propuestas']]
+    sin = [f for f in filas if not f['propuestas']]
+
+    def bloque(f):
+        d = f['datos']
+        h = [f"<div class='f'><div class='n'>{html.escape(f['rel'])}</div>",
+             f"<div class='r'>{_audio(f['path'])} <span>{html.escape(ca.resumen(d))}</span></div>",
+             "<ul>" + "".join(f"<li>{html.escape(m)}</li>" for m in f['motivos']) + "</ul>"]
+        for c in f['propuestas'][:3]:
+            dv = (ca.volumen(c) or 0) - (ca.volumen(d) or 0)
+            h.append(f"<div class='c'>→ <code>{html.escape(c['path'])}</code><br>{_audio(c['path'])} "
+                     f"<span>{html.escape(ca.resumen(c))} · {dv:+.1f} LU</span>"
+                     + "".join(f" <b class='p'>{html.escape(t)}</b>" for _, t in c.get('problemas', [])) + "</div>")
+        if not f['propuestas']:
+            b = f['buscar']
+            txt = html.escape(b['texto'])
+            h.append(f"<div class='s'>Buscar: <a href='{html.escape(b['orpheus'])}'>Orpheus</a> · "
+                     f"<a href='#' onclick=\"navigator.clipboard.writeText('{txt}');return false\">copiar «{txt}»</a> "
+                     f"(Nicotine+, <a href='https://spotyloader.com/'>spotyloader</a>)</div>")
+        h.append("</div>")
+        return "".join(h)
+
+    doc = f"""<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Revisión de calidad de Mix</title>
+<style>
+body{{background:#1a1b26;color:#c0caf5;font:14px/1.45 system-ui,sans-serif;margin:24px;max-width:1200px}}
+h1{{color:#7aa2f7}} h2{{color:#e0af68;margin-top:32px}} a{{color:#7dcfff}}
+.f{{background:#24283b;border-radius:8px;padding:10px 14px;margin:10px 0}}
+.n{{color:#bb9af7;font-family:monospace}} .r,.c{{margin:4px 0}} .c{{color:#9ece6a}}
+audio{{height:28px;vertical-align:middle}} ul{{margin:4px 0;color:#ff9e64}} .p{{color:#f7768e}}
+.s{{color:#a9b1d6}} code{{color:#9ece6a}}
+</style></head><body>
+<h1>Revisión de calidad de Mix</h1>
+<p>{time.strftime('%Y-%m-%d %H:%M')} · {html.escape(mix)} · {total} ficheros · {len(filas)} para revisar ·
+{len(con)} con otra copia mejor encontrada. Solo es una propuesta: no se ha cambiado nada.</p>
+<h2>Con otra copia mejor ({len(con)})</h2>{''.join(bloque(f) for f in con) or '<p>Ninguna.</p>'}
+<h2>Sin otra copia: buscarla ({len(sin)})</h2>{''.join(bloque(f) for f in sin) or '<p>Ninguna.</p>'}
+</body></html>"""
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    with open(destino, 'w') as fh:
+        fh.write(doc)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--mix', default=MIX_POR_DEFECTO, help="carpeta Mix (por defecto la de esta máquina)")
+    ap.add_argument('--temp', nargs='*', default=TEMP_POR_DEFECTO, help="carpetas de descargas donde buscar copias")
+    ap.add_argument('--workers', type=int, default=max(2, (os.cpu_count() or 4) - 2))
+    ap.add_argument('--informe', default=INFORME)
+    ap.add_argument('--sin-navidrome', action='store_true', help="no consultar la biblioteca de moode")
+    ap.add_argument('--notificar', action='store_true', help="aviso de escritorio si hay novedades (para cron)")
+    args = ap.parse_args()
+    if not args.mix or not os.path.isdir(args.mix):
+        sys.exit("No encuentro Mix: usa --mix")
+
+    mix, total, filas = revisar(args)
+    informe_html(mix, total, filas, args.informe)
+
+    con = sum(1 for f in filas if f['propuestas'])
+    print(f"\n{len(filas)} para revisar, {con} con otra copia mejor. Informe: {args.informe}")
+    for f in filas:
+        marca = "✓" if f['propuestas'] else "?"
+        print(f" {marca} {f['rel']}")
+        for m in f['motivos']:
+            print(f"      {m}")
+        for c in f['propuestas'][:1]:
+            print(f"      → {c['path']}")
+
+    # Novedades respecto a la pasada anterior (para no repetir el aviso en cron)
+    try:
+        antes = set(json.load(open(ESTADO)))
+    except (OSError, ValueError):
+        antes = set()
+    ahora = {f['path'] for f in filas}
+    with open(ESTADO, 'w') as fh:
+        json.dump(sorted(ahora), fh)
+    nuevas = ahora - antes
+    if args.notificar and nuevas:
+        subprocess.run(['notify-send', '-t', '10000', 'Revisión de Mix',
+                        f"{len(nuevas)} canciones nuevas para revisar ({con} con otra copia mejor).\n{args.informe}"])
+
+
+if __name__ == '__main__':
+    main()
