@@ -15,72 +15,50 @@ import json
 import os
 import subprocess
 import time
-import urllib.parse
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import QObject, QProcess, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QApplication, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                              QVBoxLayout, QWidget)
 
 import calidad_audio as ca
+import enlaces_busqueda as eb
 
-PENDIENTES = os.path.expanduser("~/.local/share/mover_mix/buscar_mejor_version.json")
 COLOR = {'error': '#f7768e', 'cortada': '#f7768e', 'transcode': '#ff9e64', 'calidad': '#e0af68'}
 
 
-# ── búsquedas y lista de pendientes ───────────────────────────────────────────
+# ── lista de pendientes ───────────────────────────────────────────────────────
+# Va dentro de Mix (carpeta oculta, la sincroniza Syncthing): así la revisión de pepecono
+# ve lo que se apunta aquí, y aquí se ve el informe que deja allí.
 
-def _texto_busqueda(artist, title):
-    return f"{artist} {title}".strip()
-
-
-def buscar_orpheus(artist, title):
-    """Búsqueda de Orpheus por artista y por nombre de fichero dentro de los torrents."""
-    q = urllib.parse.urlencode({'artistname': artist or '', 'filelist': title or '', 'order_by': 'seeders'})
-    subprocess.Popen(['xdg-open', f"https://orpheus.network/torrents.php?{q}"],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+def fichero_pendientes(mix_root):
+    return os.path.join(mix_root, ".mover_mix", "buscar_mejor_version.json")
 
 
-def _portapapeles(texto):
-    QApplication.clipboard().setText(texto)
-    # Por si el diálogo se cierra antes de pegar: también a la selección de X
+def leer_pendientes(mix_root):
     try:
-        subprocess.run(['xclip', '-selection', 'clipboard'], input=texto.encode(), timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        pass
-
-
-def buscar_nicotine(artist, title):
-    """Nicotine+ no acepta búsquedas desde fuera: se copia el texto y se abre (o se trae) la ventana."""
-    _portapapeles(_texto_busqueda(artist, title))
-    subprocess.Popen(['nicotine'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-
-
-def buscar_spotyloader(artist, title):
-    """spotyloader no tiene búsqueda por URL: se copia el texto para su pestaña «Search»."""
-    _portapapeles(_texto_busqueda(artist, title))
-    subprocess.Popen(['xdg-open', "https://spotyloader.com/"],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-
-
-def leer_pendientes():
-    try:
-        with open(PENDIENTES) as fh:
+        with open(fichero_pendientes(mix_root)) as fh:
             return json.load(fh)
     except (OSError, ValueError):
         return []
 
 
-def apuntar_pendiente(artist, title, album, path, motivos):
-    """Añade (o actualiza) la canción en la lista de «buscar mejor versión»."""
-    items = leer_pendientes()
+def apuntar_pendiente(mix_root, artist, title, album, path, motivos):
+    """Añade (o actualiza) la canción en la lista de «buscar mejor versión». La ruta se guarda
+    relativa a Mix si está dentro (en pepecono Mix está en otra ruta)."""
+    items = leer_pendientes(mix_root)
     key = (artist.casefold(), title.casefold())
     items = [i for i in items if (i.get('artist', '').casefold(), i.get('title', '').casefold()) != key]
-    items.append({'artist': artist, 'title': title, 'album': album, 'path': path, 'motivos': motivos,
-                  'fecha': time.strftime('%Y-%m-%d')})
-    os.makedirs(os.path.dirname(PENDIENTES), exist_ok=True)
-    with open(PENDIENTES, 'w') as fh:
+    rel = os.path.relpath(path, mix_root) if path.startswith(mix_root.rstrip('/') + '/') else None
+    items.append({'artist': artist, 'title': title, 'album': album, 'mix': rel, 'path': None if rel else path,
+                  'motivos': motivos, 'fecha': time.strftime('%Y-%m-%d')})
+    destino = fichero_pendientes(mix_root)
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    tmp = destino + ".tmp"
+    with open(tmp, 'w') as fh:
         json.dump(items, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, destino)
 
 
 # ── reproductor de prueba ─────────────────────────────────────────────────────
@@ -144,6 +122,7 @@ class Escucha:
 
 class _Emisor(QObject):
     listo = pyqtSignal(str, object)
+    texto_boton = pyqtSignal(object, str)
 
 
 class PanelCalidad(QWidget):
@@ -157,6 +136,7 @@ class PanelCalidad(QWidget):
         self.escucha = Escucha()
         self.emisor = _Emisor()
         self.emisor.listo.connect(self._resultado)
+        self.emisor.texto_boton.connect(lambda b, t: b.setText(t))
         self.pool = ThreadPoolExecutor(max_workers=4)
         self.setStyleSheet("background-color: transparent;")
 
@@ -194,16 +174,19 @@ class PanelCalidad(QWidget):
         self.buscar_label = QLabel("<span style='color:#565f89'>Buscar otra copia:</span>")
         botones.addWidget(self.buscar_label)
         a, t = track_info.get('artist', ''), track_info.get('title', '')
-        for texto, fn, tip in (("Orpheus", buscar_orpheus, "Abre la búsqueda de Orpheus (artista + fichero)"),
-                               ("Nicotine+", buscar_nicotine, "Copia «artista título» y abre Nicotine+: pégalo en Buscar"),
-                               ("spotyloader", buscar_spotyloader, "Copia «artista título» y abre spotyloader: pestaña Search")):
+        for texto, fn, tip in (
+                ("Orpheus", lambda b: eb.buscar_orpheus(a, t), "Abre la búsqueda de Orpheus (artista + fichero)"),
+                ("Nicotine+", self._nicotine, "Lanza la búsqueda en Nicotine+ (plugin «Búsqueda externa»)"),
+                ("spotyloader", self._spotyloader,
+                 "Copia el enlace de Spotify de la canción (Deezer + Odesli) y abre spotyloader: solo pegar")):
             b = QPushButton(texto)
             b.setToolTip(tip)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.clicked.connect(lambda _, f=fn: f(a, t))
+            b.clicked.connect(lambda _, f=fn, b=b: f(b))
             botones.addWidget(b)
         self.apuntar = QPushButton("Apuntar para buscar mejor versión")
-        self.apuntar.setToolTip(f"Lista que repasa revisar_calidad_mix.py:\n{PENDIENTES}")
+        self.apuntar.setToolTip("Lista que repasa revisar_calidad_mix.py (en pepecono):\n"
+                                + fichero_pendientes(self.mix_root))
         self.apuntar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.apuntar.clicked.connect(self._apuntar)
         botones.addWidget(self.apuntar)
@@ -339,11 +322,31 @@ class PanelCalidad(QWidget):
                                "buscas otra copia o la apuntas para buscarla luego")
         self.avisos.setVisible(True)
 
+    def _nicotine(self, boton):
+        eb.buscar_nicotine(self.track.get('artist', ''), self.track.get('title', ''))
+        boton.setText("Nicotine+ ✓")
+
+    def _spotyloader(self, boton):
+        """La búsqueda en Deezer + Odesli tarda 1-2 s: en segundo plano para no congelar el diálogo."""
+        boton.setText("spotyloader…")
+        d = self.datos.get(self.actual) or {}
+
+        def run():
+            try:
+                url = eb.buscar_spotyloader(self.track.get('artist', ''), self.track.get('title', ''),
+                                            d.get('duracion') or self.track.get('length'))
+            except Exception as e:
+                print(f"spotyloader: {e}")
+                url = None
+            self.emisor.texto_boton.emit(boton, "spotyloader ✓ enlace copiado" if url
+                                         else "spotyloader ✓ texto copiado")
+        threading.Thread(target=run, daemon=True).start()
+
     def _apuntar(self):
         d = self.datos.get(self.actual) or {}
         motivos = [t for _, t in d.get('problemas', [])] or ["apuntada a mano"]
-        apuntar_pendiente(self.track.get('artist', ''), self.track.get('title', ''), self.track.get('album', ''),
-                          self.actual, motivos)
+        apuntar_pendiente(self.mix_root, self.track.get('artist', ''), self.track.get('title', ''),
+                          self.track.get('album', ''), self.actual, motivos)
         self.apuntar.setText("Apuntada ✓")
         self.apuntar.setEnabled(False)
 

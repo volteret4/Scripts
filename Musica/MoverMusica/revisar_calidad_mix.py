@@ -10,7 +10,11 @@ Solo lee y propone: no cambia nada. Escribe un informe HTML (con reproductores p
 comparar el de Mix con el candidato) y un resumen por la salida estándar.
 
   revisar_calidad_mix.py                  # una pasada (la primera analiza toda Mix: ~45 min)
-  revisar_calidad_mix.py --notificar      # para cron: aviso de escritorio si hay novedades
+  revisar_calidad_mix.py --resumen        # para cron con tg_run: solo un resumen y las novedades
+
+El informe queda en Mix/.mover_mix/revision_calidad.html: Syncthing lo lleva a las dos
+copias de Mix (pepecono y el PC), y la lista de «buscar mejor versión» que escribe el
+diálogo en el PC llega igual a pepecono.
 Lo ya analizado queda en caché (~/.cache/mover_mix/calidad.sqlite): las pasadas siguientes
 solo miden lo nuevo o cambiado.
 """
@@ -20,7 +24,6 @@ import json
 import os
 import re
 import statistics
-import subprocess
 import sys
 import time
 import unicodedata
@@ -29,13 +32,19 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import calidad_audio as ca  # noqa: E402
+import enlaces_busqueda as eb  # noqa: E402
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 MIX_POR_DEFECTO = next((p for p in ("/mnt/windows/Mix", "/mnt/NFS/moode/Mixxx") if os.path.isdir(p)), None)
-TEMP_POR_DEFECTO = [p for p in ("/mnt/NFS/moode/temp", "/mnt/NFS/lidarr/torrents_backup") if os.path.isdir(p)]
-INFORME = os.path.expanduser("~/.cache/mover_mix/revision_calidad.html")
+# Descargas donde buscar otra copia: temp de moode (qBittorrent y Soulseek de pepecono),
+# ~/Música (Soulseek del PC) y lo que se sincroniza con el móvil
+TEMP_POR_DEFECTO = [p for p in ("/mnt/NFS/moode/temp", "/mnt/NFS/lidarr/torrents_backup",
+                                os.path.expanduser("~/Música"), "/mnt/NFS/moode/android") if os.path.isdir(p)]
 ESTADO = os.path.expanduser("~/.cache/mover_mix/revision_calidad.json")
-PENDIENTES = os.path.expanduser("~/.local/share/mover_mix/buscar_mejor_version.json")
+
+
+def carpeta_compartida(mix):
+    return os.path.join(mix, ".mover_mix")
 VOLUMEN_BAJO_LU = 7.0     # por debajo de la mediana de su carpeta (con 6 salían 134 de 2.700, muchas masters viejos)
 MIN_CARPETA = 6           # canciones con volumen medido para fiarse de la mediana
 MISMA_DURACION = 10       # s: más diferencia es otro edit, no otra copia de la misma
@@ -75,13 +84,16 @@ def ficheros(raiz):
 def env(clave):
     if os.environ.get(clave):
         return os.environ[clave]
-    try:
-        for line in open(os.path.join(AQUI, '.env')):
-            k, _, v = line.strip().partition('=')
-            if k == clave:
-                return v.strip().strip('"\'')
-    except OSError:
-        pass
+    # El .env de MoverMusica (PC) o el del servicio mover_mix (pepecono)
+    for f in (os.path.join(AQUI, '.env'),
+              os.path.expanduser("~/contenedores/repeat-one/services/mover_mix/.env")):
+        try:
+            for line in open(f):
+                k, _, v = line.strip().partition('=')
+                if k == clave and v.strip():
+                    return v.strip().strip('"\'')
+        except OSError:
+            pass
     return ''
 
 
@@ -99,11 +111,6 @@ def buscar_biblioteca(artist, title, length):
     except Exception as e:
         print(f"  (sin consulta a Navidrome: {e})", file=sys.stderr)
         return []
-
-
-def enlaces_busqueda(artist, title):
-    q = urllib.parse.urlencode({'artistname': artist or '', 'filelist': title or '', 'order_by': 'seeders'})
-    return {'orpheus': f"https://orpheus.network/torrents.php?{q}", 'texto': f"{artist} {title}".strip()}
 
 
 # ── revisión ──────────────────────────────────────────────────────────────────
@@ -232,11 +239,11 @@ def revisar(args):
         if motivos:
             revisar[p] = motivos
     try:
-        apuntadas = json.load(open(PENDIENTES))
+        apuntadas = json.load(open(os.path.join(carpeta_compartida(mix), "buscar_mejor_version.json")))
     except (OSError, ValueError):
         apuntadas = []
     for a in apuntadas:
-        p = a.get('path') or ''
+        p = os.path.join(mix, a['mix']) if a.get('mix') else (a.get('path') or '')
         if p and os.path.isfile(p):
             revisar.setdefault(p, []).extend(f"apuntada el {a.get('fecha', '?')}: {m}" for m in a.get('motivos', []))
 
@@ -258,17 +265,24 @@ def revisar(args):
         propuestas.sort(key=lambda x: (len(x.get('problemas', [])), -(ca.volumen(x) or -99)))
         filas.append({'path': p, 'rel': os.path.relpath(p, mix), 'artist': artist, 'title': title,
                       'motivos': revisar[p], 'datos': d, 'propuestas': propuestas,
-                      'buscar': enlaces_busqueda(artist, title)})
+                      'buscar': {'orpheus': eb.url_orpheus(artist, title), 'texto': eb.texto(artist, title),
+                                 'spotify': None if propuestas else eb.url_spotify(artist, title, d.get('duracion'))}})
     return mix, len(paths), filas
 
 
 # ── informe ───────────────────────────────────────────────────────────────────
 
-def _audio(path):
-    return f"<audio controls preload='none' src='{html.escape('file://' + urllib.parse.quote(path))}'></audio>"
-
-
 def informe_html(mix, total, filas, destino):
+    base = os.path.dirname(destino)
+
+    def _audio(path):
+        """Lo de Mix con ruta relativa (vale en las dos copias); lo demás, absoluto (NFS)."""
+        if path.startswith(mix + '/'):
+            src = urllib.parse.quote(os.path.relpath(path, base))
+        else:
+            src = 'file://' + urllib.parse.quote(path)
+        return f"<audio controls preload='none' src='{html.escape(src)}'></audio>"
+
     con = [f for f in filas if f['propuestas']]
     solo_vol = lambda f: all(m.startswith('volumen bajo') for m in f['motivos'])
     sin = [f for f in filas if not f['propuestas'] and not solo_vol(f)]
@@ -287,9 +301,12 @@ def informe_html(mix, total, filas, destino):
         if not f['propuestas']:
             b = f['buscar']
             txt = html.escape(b['texto'])
+            copiar = lambda v, etiqueta: (f"<a href='#' onclick=\"navigator.clipboard.writeText("
+                                          f"{html.escape(json.dumps(v))});return false\">{etiqueta}</a>")
+            spot = (f" · {copiar(b['spotify'], 'copiar enlace de Spotify')} y pegar en "
+                    f"<a href='https://spotyloader.com/'>spotyloader</a>") if b.get('spotify') else ""
             h.append(f"<div class='s'>Buscar: <a href='{html.escape(b['orpheus'])}'>Orpheus</a> · "
-                     f"<a href='#' onclick=\"navigator.clipboard.writeText('{txt}');return false\">copiar «{txt}»</a> "
-                     f"(Nicotine+, <a href='https://spotyloader.com/'>spotyloader</a>)</div>")
+                     f"{copiar(b['texto'], f'copiar «{txt}»')} (Nicotine+){spot}</div>")
         h.append("</div>")
         return "".join(h)
 
@@ -322,38 +339,45 @@ def main():
     ap.add_argument('--mix', default=MIX_POR_DEFECTO, help="carpeta Mix (por defecto la de esta máquina)")
     ap.add_argument('--temp', nargs='*', default=TEMP_POR_DEFECTO, help="carpetas de descargas donde buscar copias")
     ap.add_argument('--workers', type=int, default=max(2, (os.cpu_count() or 4) - 2))
-    ap.add_argument('--informe', default=INFORME)
+    ap.add_argument('--informe', help="por defecto Mix/.mover_mix/revision_calidad.html")
     ap.add_argument('--sin-navidrome', action='store_true', help="no consultar la biblioteca de moode")
-    ap.add_argument('--notificar', action='store_true', help="aviso de escritorio si hay novedades (para cron)")
+    ap.add_argument('--resumen', action='store_true',
+                    help="para cron: solo el resumen y las novedades (sin el detalle, que está en el informe)")
     args = ap.parse_args()
     if not args.mix or not os.path.isdir(args.mix):
         sys.exit("No encuentro Mix: usa --mix")
+    args.mix = args.mix.rstrip('/')
+    args.informe = args.informe or os.path.join(carpeta_compartida(args.mix), "revision_calidad.html")
 
     mix, total, filas = revisar(args)
     informe_html(mix, total, filas, args.informe)
 
     con = sum(1 for f in filas if f['propuestas'])
-    print(f"\n{len(filas)} para revisar, {con} con otra copia mejor. Informe: {args.informe}")
-    for f in filas:
-        marca = "✓" if f['propuestas'] else "?"
-        print(f" {marca} {f['rel']}")
-        for m in f['motivos']:
-            print(f"      {m}")
-        for c in f['propuestas'][:1]:
-            print(f"      → {c['path']}")
-
-    # Novedades respecto a la pasada anterior (para no repetir el aviso en cron)
+    # Novedades respecto a la pasada anterior
     try:
         antes = set(json.load(open(ESTADO)))
     except (OSError, ValueError):
         antes = set()
-    ahora = {f['path'] for f in filas}
+    ahora = {f['rel'] for f in filas}
+    os.makedirs(os.path.dirname(ESTADO), exist_ok=True)
     with open(ESTADO, 'w') as fh:
         json.dump(sorted(ahora), fh)
-    nuevas = ahora - antes
-    if args.notificar and nuevas:
-        subprocess.run(['notify-send', '-t', '10000', 'Revisión de Mix',
-                        f"{len(nuevas)} canciones nuevas para revisar ({con} con otra copia mejor).\n{args.informe}"])
+    nuevas = [f for f in filas if f['rel'] not in antes]
+
+    rel_informe = os.path.relpath(args.informe, args.mix)
+    print(f"\n{len(filas)} para revisar, {con} con otra copia mejor, {len(nuevas)} nuevas desde la última "
+          f"pasada. Informe en Mix: {rel_informe}")
+    # En --resumen (cron con tg_run) no se imprimen los motivos: «errores al decodificar»
+    # haría que tg_run lo tomara por un fallo del propio script
+    for f in (nuevas if args.resumen else filas):
+        marca = "✓" if f['propuestas'] else "?"
+        print(f" {marca} {f['rel']}")
+        if args.resumen:
+            continue
+        for m in f['motivos']:
+            print(f"      {m}")
+        for c in f['propuestas'][:1]:
+            print(f"      → {c['path']}")
 
 
 if __name__ == '__main__':
