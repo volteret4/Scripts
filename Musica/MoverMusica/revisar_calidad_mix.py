@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Revisión de calidad de Mix: ficheros rotos o cortados, FLAC falsos (sacados de un MP3/AAC),
 lossy de poca calidad y canciones con el volumen muy por debajo del resto de su carpeta.
-Para cada una busca otra copia mejor (misma canción y duración) en la biblioteca de moode
-(Navidrome, vía mover_mix de pepecono) y en temp de moode (descargas de qBittorrent y
-Soulseek). Si no hay, deja enlaces para buscarla (Orpheus, Nicotine+, spotyloader).
+Para cada una busca otra copia mejor (misma canción y duración) con la db de music-fuzzy
+(biblioteca de moode y temp/auto-dietpi, donde acaba lo de qBittorrent) y en lo que la db
+no indexa (Soulseek del PC y de pepecono, carpeta del móvil). Si no hay, propone los
+torrents del disco en Orpheus (tabla orpheus_torrents) y enlaces para buscarla
+(Orpheus, Nicotine+, spotyloader).
 Incluye las canciones apuntadas desde el diálogo («Apuntar para buscar mejor versión»).
 
 Solo lee y propone: no cambia nada. Escribe un informe HTML (con reproductores para
@@ -23,6 +25,7 @@ import html
 import json
 import os
 import re
+import sqlite3
 import statistics
 import sys
 import time
@@ -36,15 +39,22 @@ import enlaces_busqueda as eb  # noqa: E402
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 MIX_POR_DEFECTO = next((p for p in ("/mnt/windows/Mix", "/mnt/NFS/moode/Mixxx") if os.path.isdir(p)), None)
-# Descargas donde buscar otra copia: temp de moode (qBittorrent y Soulseek de pepecono),
-# ~/Música (Soulseek del PC) y lo que se sincroniza con el móvil
-TEMP_POR_DEFECTO = [p for p in ("/mnt/NFS/moode/temp", "/mnt/NFS/lidarr/torrents_backup",
-                                os.path.expanduser("~/Música"), "/mnt/NFS/moode/android") if os.path.isdir(p)]
+# La db de music-fuzzy (tumtumpa) ya indexa la biblioteca de moode y temp/auto-dietpi (donde
+# acaba lo que baja qBittorrent) con etiquetas y duración, y trae los torrents de Orpheus
+MFUZZ_DBS = [os.environ.get("MFUZZ_DB", ""),
+             os.path.expanduser("~/contenedores/tumtumpa/data/mfuzz-db/musica_local.sqlite"),  # pepecono
+             os.path.expanduser("~/gits/pollo/music-fuzzy/db/sqlite/sync/musica_local.sqlite")]  # PC
+# Lo que la db no indexa y se recorre a mano: Soulseek del PC (~/Música) y de pepecono, y el móvil
+EXTRA_POR_DEFECTO = [p for p in (os.path.expanduser("~/Música"), "/mnt/NFS/moode/android",
+                                 "/mnt/NFS/moode/temp/soulseek") if os.path.isdir(p)]
+SIN_DB = [p for p in ("/mnt/NFS/moode/temp",) if os.path.isdir(p)]  # si no hay db
 ESTADO = os.path.expanduser("~/.cache/mover_mix/revision_calidad.json")
 
 
 def carpeta_compartida(mix):
     return os.path.join(mix, ".mover_mix")
+
+
 VOLUMEN_BAJO_LU = 7.0     # por debajo de la mediana de su carpeta (con 6 salían 134 de 2.700, muchas masters viejos)
 MIN_CARPETA = 6           # canciones con volumen medido para fiarse de la mediana
 MISMA_DURACION = 10       # s: más diferencia es otro edit, no otra copia de la misma
@@ -152,10 +162,27 @@ def volumen_bajo(datos, mix):
     return out
 
 
-def indice_temp(raices):
-    """[(path, artistas, título base)] de las descargas, por etiquetas o por el nombre."""
+def abrir_db(ruta=None):
+    """La db indicada o, si no, la más reciente de las que haya (en el PC hay copias viejas)."""
+    existentes = [p for p in ([ruta] if ruta else MFUZZ_DBS) if p and os.path.isfile(p)]
+    for p in sorted(existentes, key=os.path.getmtime, reverse=True):
+            con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+            con.row_factory = sqlite3.Row
+            return con, p
+    return None, None
+
+
+def indice(db, extra, mix):
+    """[(path, artistas, título base, duración, álbum)] de todo lo que puede ser otra copia:
+    la tabla songs de la db (sin leer nada por NFS) y lo que se recorre a mano."""
     idx = []
-    for raiz in raices:
+    if db is not None:
+        for r in db.execute("SELECT file_path, artist, album_artist, title, duration, album FROM songs"):
+            p = r['file_path'] or ''
+            if p and not p.startswith(mix + '/'):
+                idx.append((p, artistas(r['artist']) | artistas(r['album_artist']), titulo_base(r['title']),
+                            r['duration'], r['album'] or ''))
+    for raiz in extra:
         for p in ficheros(raiz):
             t = etiquetas(p)
             artist, title = t.get('artist', ''), t.get('title', '')
@@ -164,8 +191,46 @@ def indice_temp(raices):
                 artist, _, title = stem.rpartition(' - ') if ' - ' in stem else ('', '', stem)
             if not artist:
                 artist = os.path.basename(os.path.dirname(p)).split(' - ')[0]
-            idx.append((p, artistas(artist), titulo_base(title)))
+            idx.append((p, artistas(artist), titulo_base(title), None, t.get('album', '')))
     return idx
+
+
+def album_de(path, tags):
+    """Álbum por etiquetas o del nombre de Mix «Artista - Título (2022-12-02 Álbum) [Sello]»."""
+    if tags.get('album'):
+        return tags['album']
+    m = re.search(r'\((?:\d{4}(?:-\d\d){0,2}\s+)?([^()]*)\)(?:\s*\[[^\]]*\])?$',
+                  os.path.splitext(os.path.basename(path))[0])
+    return m.group(1).strip() if m else ''
+
+
+def torrents_orpheus(db, artist, album):
+    """Torrents de Orpheus del disco (tabla orpheus_torrents de la db): FLAC primero, luego seeders."""
+    if db is None or not (artist and album):
+        return []
+    arts, alb = artistas(artist), norm(album)
+    out = []
+    for a in arts:
+        for r in db.execute("SELECT * FROM orpheus_torrents WHERE artist_name = ? COLLATE NOCASE", (a,)):
+            n = norm(r['album_name'])
+            if n and (n == alb or (len(n) > 3 and (n in alb or alb in n))):
+                out.append(dict(r))
+    if not out:  # la db guarda el nombre tal cual: probar sin normalizar
+        for r in db.execute("SELECT * FROM orpheus_torrents WHERE artist_name = ? COLLATE NOCASE", (artist,)):
+            if norm(r['album_name']) == alb:
+                out.append(dict(r))
+    out.sort(key=lambda r: (r.get('format') != 'FLAC', r.get('encoding') != '24bit Lossless',
+                            -(r.get('seeders') or 0)))
+    vistos, res = set(), []
+    for r in out:
+        if r['torrent_id'] in vistos:
+            continue
+        vistos.add(r['torrent_id'])
+        url = r.get('post_url') or f"https://orpheus.network/torrents.php?id={r.get('group_id')}"
+        res.append({'url': f"{url}&torrentid={r['torrent_id']}",
+                    'texto': f"{r['album_name']} ({r.get('year') or '?'}) · {r.get('media') or ''} "
+                             f"{r.get('format') or ''} {r.get('encoding') or ''} · {r.get('seeders') or 0} seeders"})
+    return res[:4]
 
 
 def error_airsonic(path):
@@ -191,7 +256,7 @@ def ruta_moode(ruta_airsonic):
     return None
 
 
-def candidatos(path, d, idx_temp, usar_navidrome):
+def candidatos(path, d, idx, usar_navidrome):
     t = etiquetas(path)
     artist, title = t.get('artist', ''), t.get('title', '')
     original = error_airsonic(path)
@@ -204,9 +269,12 @@ def candidatos(path, d, idx_temp, usar_navidrome):
         artist, _, rest = stem.partition(' - ')
         title = re.sub(r'\s*\(\d{4}.*$', '', rest)
     arts, tit = artistas(artist), titulo_base(title)
+    dur = d.get('duracion')
     found = []
     if tit:
-        found += [p for p, a, t in idx_temp if t == tit and (a & arts or not a)]
+        # La duración de la db descarta otros edits sin decodificar nada
+        found += [p for p, a, tt, cd, _ in idx if tt == tit and (a & arts or not a)
+                  and not (dur and cd and abs(dur - cd) > MISMA_DURACION)]
     if usar_navidrome and artist and title:
         found += buscar_biblioteca(artist, title, None)
     if original and ruta_moode(original):
@@ -214,10 +282,10 @@ def candidatos(path, d, idx_temp, usar_navidrome):
     seen, out = set(), []
     for p in found:
         rp = os.path.realpath(p)
-        if rp not in seen and rp != os.path.realpath(path):
+        if rp not in seen and rp != os.path.realpath(path) and os.path.isfile(p):
             seen.add(rp)
             out.append(p)
-    return artist, title, out
+    return artist, title, album_de(path, t), out
 
 
 def revisar(args):
@@ -247,12 +315,15 @@ def revisar(args):
         if p and os.path.isfile(p):
             revisar.setdefault(p, []).extend(f"apuntada el {a.get('fecha', '?')}: {m}" for m in a.get('motivos', []))
 
-    print(f"{len(paths)} ficheros en Mix · {len(revisar)} para revisar · buscando otras copias…")
-    idx = indice_temp(args.temp)
+    db, db_ruta = abrir_db(args.db)
+    extra = args.extra if args.extra is not None else EXTRA_POR_DEFECTO + ([] if db else SIN_DB)
+    print(f"{len(paths)} ficheros en Mix · {len(revisar)} para revisar · buscando otras copias en "
+          f"{'la db ' + db_ruta if db else 'Navidrome'}" + (f" y en {', '.join(extra)}" if extra else ""))
+    idx = indice(db, extra, mix)
     filas = []
     for p in sorted(revisar, key=str.casefold):
         d = datos.get(p) or ca.analizar(p)
-        artist, title, cands = candidatos(p, d, idx, not args.sin_navidrome)
+        artist, title, album, cands = candidatos(p, d, idx, db is None and not args.sin_navidrome)
         cands_d = analizar_todo(cands, args.workers, "candidatos") if cands else {}
         propuestas = []
         for c, cd in cands_d.items():
@@ -266,6 +337,7 @@ def revisar(args):
         filas.append({'path': p, 'rel': os.path.relpath(p, mix), 'artist': artist, 'title': title,
                       'motivos': revisar[p], 'datos': d, 'propuestas': propuestas,
                       'buscar': {'orpheus': eb.url_orpheus(artist, title), 'texto': eb.texto(artist, title),
+                                 'torrents': [] if propuestas else torrents_orpheus(db, artist, album),
                                  'spotify': None if propuestas else eb.url_spotify(artist, title, d.get('duracion'))}})
     return mix, len(paths), filas
 
@@ -307,6 +379,9 @@ def informe_html(mix, total, filas, destino):
                     f"<a href='https://spotyloader.com/'>spotyloader</a>") if b.get('spotify') else ""
             h.append(f"<div class='s'>Buscar: <a href='{html.escape(b['orpheus'])}'>Orpheus</a> · "
                      f"{copiar(b['texto'], f'copiar «{txt}»')} (Nicotine+){spot}</div>")
+            if b.get('torrents'):
+                h.append("<div class='s'>En Orpheus (db): " + " · ".join(
+                    f"<a href='{html.escape(t['url'])}'>{html.escape(t['texto'])}</a>" for t in b['torrents']) + "</div>")
         h.append("</div>")
         return "".join(h)
 
@@ -337,10 +412,12 @@ y está bien así; escúchalas por si alguna merece buscar otra edición.</p>
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--mix', default=MIX_POR_DEFECTO, help="carpeta Mix (por defecto la de esta máquina)")
-    ap.add_argument('--temp', nargs='*', default=TEMP_POR_DEFECTO, help="carpetas de descargas donde buscar copias")
+    ap.add_argument('--db', help="db de music-fuzzy (por defecto la de esta máquina)")
+    ap.add_argument('--extra', nargs='*', help="carpetas que la db no indexa y se recorren a mano "
+                                               "(por defecto ~/Música, /mnt/NFS/moode/android y temp/soulseek)")
     ap.add_argument('--workers', type=int, default=max(2, (os.cpu_count() or 4) - 2))
     ap.add_argument('--informe', help="por defecto Mix/.mover_mix/revision_calidad.html")
-    ap.add_argument('--sin-navidrome', action='store_true', help="no consultar la biblioteca de moode")
+    ap.add_argument('--sin-navidrome', action='store_true', help="sin db, no consultar Navidrome")
     ap.add_argument('--resumen', action='store_true',
                     help="para cron: solo el resumen y las novedades (sin el detalle, que está en el informe)")
     args = ap.parse_args()
