@@ -344,6 +344,11 @@ def revisar(args):
 
 # ── informe ───────────────────────────────────────────────────────────────────
 
+def enlace_sustituir(mix_rel, path):
+    """Lo abre sustituir_mix.py en el PC (manejador de movermix://), que pide confirmación."""
+    return "movermix://sustituir?" + urllib.parse.urlencode({'mix': mix_rel, 'path': path})
+
+
 def informe_html(mix, total, filas, destino):
     base = os.path.dirname(destino)
 
@@ -369,7 +374,10 @@ def informe_html(mix, total, filas, destino):
             dv = (ca.volumen(c) or 0) - (ca.volumen(d) or 0)
             h.append(f"<div class='c'>→ <code>{html.escape(c['path'])}</code><br>{_audio(c['path'])} "
                      f"<span>{html.escape(ca.resumen(c))} · {dv:+.1f} LU</span>"
-                     + "".join(f" <b class='p'>{html.escape(t)}</b>" for _, t in c.get('problemas', [])) + "</div>")
+                     + "".join(f" <b class='p'>{html.escape(t)}</b>" for _, t in c.get('problemas', []))
+                     + f" <a class='sust' href='{html.escape(enlace_sustituir(f['rel'], c['path']))}' "
+                       "title='La cambia en Mix por esta copia (misma carpeta y comentario); pide confirmación'>"
+                       "Sustituir</a></div>")
         if not f['propuestas']:
             b = f['buscar']
             txt = html.escape(b['texto'])
@@ -389,6 +397,7 @@ def informe_html(mix, total, filas, destino):
 <style>
 body{{background:#1a1b26;color:#c0caf5;font:14px/1.45 system-ui,sans-serif;margin:24px;max-width:1200px}}
 h1{{color:#7aa2f7}} h2{{color:#e0af68;margin-top:32px}} a{{color:#7dcfff}}
+.sust{{background:#9ece6a;color:#1a1b26;border-radius:5px;padding:2px 10px;margin-left:8px;text-decoration:none;font-weight:600}} .sust:hover{{background:#b9f27c}}
 .f{{background:#24283b;border-radius:8px;padding:10px 14px;margin:10px 0}}
 .n{{color:#bb9af7;font-family:monospace}} .r,.c{{margin:4px 0}} .c{{color:#9ece6a}}
 audio{{height:28px;vertical-align:middle}} ul{{margin:4px 0;color:#ff9e64}} .p{{color:#f7768e}}
