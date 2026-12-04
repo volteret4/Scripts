@@ -13,6 +13,7 @@ import os
 import sys
 import subprocess
 import time
+import threading
 import shutil
 import sqlite3
 import json
@@ -3125,19 +3126,35 @@ def borrar_subida(upload_dir):
         print(f"No se pudo borrar la subida {upload_dir} en pepecono: {e}")
 
 
-def subir_a_pepecono(path):
+class SubidaCancelada(Exception):
+    pass
+
+
+def subir_a_pepecono(path, cancel=None, on_dir=None):
     """Sube a pepecono una canción que solo está en los discos de este PC, con los .cue
     y la carátula de su carpeta. Devuelve (ruta allí, carpeta de la subida): pepecono la
-    borra al copiarla; si no se copia, hay que llamar a borrar_subida."""
+    borra al copiarla; si no se copia, hay que llamar a borrar_subida.
+    cancel: threading.Event que corta la subida a mitad; on_dir(dir) avisa de la carpeta."""
+    def chunks(fh):
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise SubidaCancelada()
+            block = fh.read(1024 * 1024)
+            if not block:
+                return
+            yield block
+
     def put(file_path, folder=None):
         params = {'name': os.path.basename(file_path)}
         if folder:
             params['dir'] = folder
         with open(file_path, 'rb') as fh:
-            return mover_api('POST', '/api/upload', params=params, data=fh, timeout=900)
+            return mover_api('POST', '/api/upload', params=params, data=chunks(fh), timeout=900)
 
     show_notification("Mix", f"Subiendo a pepecono: {os.path.basename(path)}")
     r = put(path)
+    if on_dir:
+        on_dir(r['dir'])
     carpeta = os.path.dirname(path)
     try:
         extras = os.listdir(carpeta)
@@ -3155,6 +3172,64 @@ def subir_a_pepecono(path):
         borrar_subida(r['dir'])
         raise
     return r['path'], r['dir']
+
+
+class Subida(threading.Thread):
+    """Subida en segundo plano mientras se eligen carpeta y comentario."""
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        self.local = path
+        self.cancel = threading.Event()
+        self.path = self.dir = self.error = None
+
+    def _set_dir(self, d):
+        self.dir = d
+
+    def run(self):
+        try:
+            self.path, self.dir = subir_a_pepecono(self.local, self.cancel, self._set_dir)
+        except SubidaCancelada:
+            pass
+        except BaseException as e:
+            self.error = e
+
+    def esperar(self):
+        """Ruta en pepecono cuando termina (lanza el error de la subida si lo hubo)."""
+        if self.is_alive():
+            show_notification("Mix", f"Esperando a que termine la subida de {os.path.basename(self.local)}…")
+        self.join()
+        if self.error:
+            raise Exception(f"Error subiendo a pepecono: {self.error}")
+        return self.path
+
+    def abortar(self):
+        """Cancelar: cortar la subida y borrar lo que haya llegado a pepecono."""
+        self.cancel.set()
+        self.join(timeout=60)
+        if self.dir:
+            borrar_subida(self.dir)
+
+
+def etiquetas_locales(path, track_info):
+    """Etiquetas del archivo local (como las leería pepecono), con lo del reproductor de reserva."""
+    tags = {}
+    try:
+        import mutagen
+        audio = mutagen.File(path, easy=True)
+        t = (audio.tags if audio else None) or {}
+        for key, keys in (('artist', ('artist', 'albumartist')), ('title', ('title',)), ('album', ('album',)),
+                          ('date', ('date', 'originaldate')), ('label', ('label', 'organization', 'publisher'))):
+            v = next((t.get(k) for k in keys if t.get(k)), None)
+            if v:
+                tags[key] = str(v[0] if isinstance(v, list) else v).strip()
+        if getattr(getattr(audio, 'info', None), 'length', None):
+            tags['length'] = audio.info.length
+    except Exception as e:
+        print(f"No se pudieron leer las etiquetas de {path}: {e}")
+    for key in ('artist', 'title', 'album', 'length'):
+        if not tags.get(key) and track_info.get(key):
+            tags[key] = track_info[key]
+    return tags
 
 
 def buscar_en_pepecono(track_info):
@@ -3194,6 +3269,7 @@ def main():
     apply_tokyo_night_theme(app)
 
     upload_dir = None   # subida a pepecono que hay que borrar si no se llega a copiar
+    subida = None       # o la que sigue en marcha mientras se eligen carpeta y comentario
     copiado = False
     try:
         if not MOVER_MIX_TOKEN:
@@ -3234,8 +3310,18 @@ def main():
                     if resp != QMessageBox.StandardButton.Yes:
                         show_notification("Cancelado", "Operación cancelada", urgent=True)
                         return
-                params['path'], upload_dir = subir_a_pepecono(local)
-            a = mover_api('GET', '/api/analyze', params=params)
+                if mover._read_cuesheet(local)[0]:
+                    # Disco con cue: pepecono necesita el archivo para partirlo; se espera
+                    params['path'], upload_dir = subir_a_pepecono(local)
+                else:
+                    # Se sube mientras se eligen carpeta y comentario; el diálogo sale de las etiquetas
+                    subida = Subida(local)
+                    subida.start()
+                    tags = etiquetas_locales(local, track_info)
+                    a = mover_api('GET', '/api/analyze', params={
+                        **{k: v for k, v in tags.items() if v}, 'path': local, 'pending': 'true'})
+            if not subida:
+                a = mover_api('GET', '/api/analyze', params=params)
         cue = a.get('cue')
         cue_choice = None
         if cue and cue.get('chosen') is None:
@@ -3304,6 +3390,10 @@ def main():
             show_notification("Cancelado", "Operación cancelada", urgent=True)
             return
 
+        if subida:
+            server_path = subida.esperar()
+            upload_dir = subida.dir
+            subida = None
         req = {'path': server_path, 'folder': dialog.selected_folder, 'comment': comment_dialog.comment,
                'obsession': bool(comment_dialog.obsession), 'length': track_info.get('length'),
                'cue': cue_choice}
@@ -3352,6 +3442,8 @@ def main():
     finally:
         # Cancelada o fallida: que la subida no se quede en pepecono hasta la purga diaria
         # (si la copia sigue en marcha allí, pepecono no la borra y lo hace al terminar)
+        if subida:
+            subida.abortar()
         if upload_dir and not copiado:
             borrar_subida(upload_dir)
 
