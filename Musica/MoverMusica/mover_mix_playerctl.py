@@ -42,9 +42,8 @@ AIRSONIC_USERNAME = os.getenv("AIRSONIC_USERNAME")          # CAMBIAR POR TU USU
 AIRSONIC_PASSWORD = os.getenv("AIRSONIC_PASSWORD")         # CAMBIAR POR TU PASSWORD
 AIRSONIC_CLIENT = "mover_mix_script"
 
-# Activar solo con yt_sync_mixxx.py actualizado en pepecono: la versión anterior
-# no conoce #AGREGADA y subiría estas listas a YouTube en su pasada nocturna
-AGREGADAS_ACTIVAS = False
+# Las agregadas llevan #AGREGADA: yt_sync_mixxx.py no las sube a YouTube salvo con --only
+AGREGADAS_ACTIVAS = True
 
 # Carpeta de Navidrome (fork con carpetas de playlists) donde van las de Mix.
 # Cada .m3u lleva "#CARPETA:<ruta>" y sync_mix_playlists.py (pepecono) la archiva ahí:

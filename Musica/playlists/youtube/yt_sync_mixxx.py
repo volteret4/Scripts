@@ -92,6 +92,7 @@ def load_state():
     state.setdefault("added", {})   # nombre playlist -> {videoId: playlistItemId}
     state.setdefault("playlists", {})  # nombre playlist -> id de la playlist en YouTube
     state.setdefault("yt_count", {})   # nombre playlist -> vídeos que tiene en YouTube (última vez que se miró)
+    state.setdefault("bad_videos", [])  # videoIds que YouTube rechazó al añadirlos (no se vuelven a usar)
     return state
 
 
@@ -174,15 +175,20 @@ def read_tracks(m3u_path):
     return tracks
 
 
-def search_video(ydl, artist, title):
+def search_video(ydl, artist, title, exclude=()):
+    """Primer vídeo de la búsqueda. Se piden varios resultados porque el primero puede
+    ser un canal o una playlist (p. ej. «Mildlife - Musica» devuelve el canal UC…)."""
     query = f"{artist} - {title}" if artist else title
     try:
-        info = ydl.extract_info(f"ytsearch1:{query}", download=False)
+        info = ydl.extract_info(f"ytsearch5:{query}", download=False)
     except Exception as e:
         print(f"  ! Error buscando '{query}': {e}")
         return None
-    entries = (info or {}).get("entries") or []
-    return entries[0].get("id") if entries else None
+    for entry in (info or {}).get("entries") or []:
+        video_id = entry.get("id") or ""
+        if entry.get("ie_key", "Youtube") == "Youtube" and len(video_id) == 11 and video_id not in exclude:
+            return video_id
+    return None
 
 
 def get_my_playlists(youtube):
@@ -214,10 +220,12 @@ def sync_playlist(youtube, ydl, name, m3u_path, state, my_playlists, args):
     print(f"\n== {name} ({len(tracks)} canciones)")
 
     wanted = []
+    bad = set(state["bad_videos"])
     for artist, title in tracks:
         key = f"{artist}|{title}".lower()
-        if key not in state["videos"] or (state["videos"][key] is None and args.retry_missing):
-            state["videos"][key] = search_video(ydl, artist, title)
+        if (key not in state["videos"] or state["videos"][key] in bad
+                or (state["videos"][key] is None and args.retry_missing)):
+            state["videos"][key] = search_video(ydl, artist, title, exclude=bad)
             save_state(state)
             if state["videos"][key] is None:
                 print(f"  ? No encontrado: {artist} - {title}")
@@ -278,8 +286,14 @@ def sync_playlist(youtube, ydl, name, m3u_path, state, my_playlists, args):
                             "resourceId": {"kind": "youtube#video", "videoId": video_id}},
             }))
         except HttpError as e:
-            # Vídeo borrado, privado o no insertable: se olvida y se sigue
-            print(f"  ! No se pudo añadir {video_id}: {e.resp.status}")
+            # Vídeo borrado, privado o no insertable: se marca para no reintentarlo cada día;
+            # la próxima ejecución busca otro vídeo para esa canción. Los demás errores (5xx,
+            # playlist llena o no encontrada…) no son culpa del vídeo y se reintentan.
+            is_bad = e.resp.status in (400, 404) and b"playlistNotFound" not in (e.content or b"")
+            print(f"  ! No se pudo añadir {video_id}: {e.resp.status}" + (" (se buscará otro)" if is_bad else ""))
+            if is_bad and video_id not in state["bad_videos"]:
+                state["bad_videos"].append(video_id)
+                save_state(state)
             args.stats["pending"] -= 1
             continue
         added[video_id] = resp["id"]
