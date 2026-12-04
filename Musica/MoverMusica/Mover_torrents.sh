@@ -1,48 +1,38 @@
 #!/bin/bash
+# Clasifica los .torrent que llegan a ~/Descargas según el tracker.
+# Syncthing hace el resto:
+#   ~/Descargas       ("Torrents musica") -> pepecono /mnt/NFS/lidarr/torrents_backup/watch_torrents (qbittorrent_musica)
+#   ~/.torrents_pelis ("Torrents pelis")  -> pepecono /mnt/NFS/Pelis/watch_folder (qbittorrent_pelis)
 
-# Directorio a vigilar
 WATCH_DIR="/home/huan/Descargas"
-
+PELIS_DIR="/home/huan/.torrents_pelis"
 LOG_FILE="/home/huan/Scripts/.content/logs/mover_torrents.log"
-SSH_KEY="/home/huan/.ssh/dietpi"
 
-TRACKER_DIR="dietpi@192.168.1.202:/mnt/5TB/torrents_backup/watch_torrents"
-TRACKER_DIR_OLIMPO="dietpi@192.168.1.202:/mnt/dietpi_userdata/NFS/Pelis/watchfolder"
+log() { echo "$(date): $*" >> "$LOG_FILE"; }
 
-# Función para procesar archivos torrent
 process_torrent() {
     local torrent_file="$1"
-    
-    # Leer tracker del archivo .torrent usando awk y grep
-    #tracker=$(grep -a 'announce' "$torrent_file" | awk -F ' ' '{print $1}' | tr -d '\r')
+    [[ -f "$torrent_file" ]] || return
+
+    local tracker
     tracker=$(strings "$torrent_file" | grep -o 'http[s]*://[^"]*' | grep 'announce')
 
-    # Clasificar por tracker
-    if [[ "$tracker" =~ "opsfet" ]]; then
-        dest_dir="$TRACKER_DIR"
-        notify-send "Torrent Orpheus" -t 5000 "$torrent_file"
-    elif [[ "$tracker" =~ "rutracker" ]]; then
-        dest_dir="$TRACKER_DIR"
-        notify-send "Torrent rutracker" -t 5000 "$torrent_file"
-    elif [[ "$tracker" =~ "olimpo" ]]; then
-        dest_dir="$TRACKER_DIR_OLIMPO"
+    if [[ "$tracker" =~ "olimpo" ]]; then
+        # Antes de que Syncthing lo mande a qbittorrent_musica (espera 10 s)
+        mv -n "$torrent_file" "$PELIS_DIR/" && chown huan:huan "$PELIS_DIR/$(basename "$torrent_file")"
         notify-send "Torrent HD-Olimpo" -t 5000 "$torrent_file"
+        log "Movido $torrent_file a $PELIS_DIR"
+    elif [[ "$tracker" =~ "opsfet" || "$tracker" =~ "rutracker" ]]; then
+        notify-send "Torrent música" -t 5000 "$torrent_file"
+        log "Música: $torrent_file se queda en $WATCH_DIR"
     else
-        notify-send "error al mover el torrent" -u critical -t 5000 "no parece detectar el tracker"
+        notify-send "Torrent sin tracker conocido" -u critical -t 5000 "$torrent_file"
+        log "Tracker desconocido: $torrent_file"
     fi
-
-    # Crear directorio si no existe
-    #mkdir -p "$dest_dir"
-
-    # Mover archivo
-    rsync -avzh -e "ssh -i $SSH_KEY" "$torrent_file" "$dest_dir/"
-    echo "$(date): Movido $torrent_file a $dest_dir" >> "$LOG_FILE"
 }
 
-# Vigilar el directorio en tiempo real
-inotifywait -m "$WATCH_DIR" -e create --format '%w%f' | while read new_file
+inotifywait -m "$WATCH_DIR" -e create -e moved_to --format '%w%f' | while read -r new_file
 do
-    # Procesar solo archivos .torrent
     if [[ "$new_file" == *.torrent ]]; then
         sleep 2
         process_torrent "$new_file"
