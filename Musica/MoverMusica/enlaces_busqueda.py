@@ -27,7 +27,17 @@ ENVS = [os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"),
 CIFRADO = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".encrypted.env")
 
 
+_CLAVE = []
+
+
 def _clave_odesli():
+    """Se busca una sola vez por proceso."""
+    if not _CLAVE:
+        _CLAVE.append(_buscar_clave_odesli())
+    return _CLAVE[0]
+
+
+def _buscar_clave_odesli():
     if os.environ.get("ODESLI_API_KEY"):
         return os.environ["ODESLI_API_KEY"]
     # Como en el resto de scripts: .encrypted.env con sops+age (pepecono tiene su clave age)

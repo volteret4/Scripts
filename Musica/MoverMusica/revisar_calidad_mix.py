@@ -21,6 +21,8 @@ Lo ya analizado queda en caché (~/.cache/mover_mix/calidad.sqlite): las pasadas
 solo miden lo nuevo o cambiado.
 """
 import argparse
+import contextlib
+import fcntl
 import html
 import json
 import os
@@ -45,8 +47,10 @@ MFUZZ_DBS = [os.environ.get("MFUZZ_DB", ""),
              os.path.expanduser("~/contenedores/tumtumpa/data/mfuzz-db/musica_local.sqlite"),  # pepecono
              os.path.expanduser("~/gits/pollo/music-fuzzy/db/sqlite/sync/musica_local.sqlite")]  # PC
 # Lo que la db no indexa y se recorre a mano: Soulseek del PC (~/Música) y de pepecono, y el móvil
-EXTRA_POR_DEFECTO = [p for p in (os.path.expanduser("~/Música"), "/mnt/NFS/moode/android",
-                                 "/mnt/NFS/moode/temp/soulseek") if os.path.isdir(p)]
+# (REVISION_EXTRA, separadas por «:», las cambia: lo usa el contenedor de mover_mix)
+EXTRA_POR_DEFECTO = [p for p in (os.environ["REVISION_EXTRA"].split(":") if os.environ.get("REVISION_EXTRA") else
+                                 (os.path.expanduser("~/Música"), "/mnt/NFS/moode/android",
+                                  "/mnt/NFS/moode/temp/soulseek")) if p and os.path.isdir(p)]
 SIN_DB = [p for p in ("/mnt/NFS/moode/temp",) if os.path.isdir(p)]  # si no hay db
 ESTADO = os.path.expanduser("~/.cache/mover_mix/revision_calidad.json")
 
@@ -288,14 +292,9 @@ def candidatos(path, d, idx, usar_navidrome):
     return artist, title, album_de(path, t), out
 
 
-def revisar(args):
-    mix = args.mix.rstrip('/')
-    print(f"Mix: {mix}")
-    paths = list(ficheros(mix))
-    datos = analizar_todo(paths, args.workers, "Mix")
+def que_revisar(mix, datos):
+    """{path: motivos}: problemas del fichero, volumen bajo y lo apuntado desde el diálogo."""
     bajos = volumen_bajo(datos, mix)
-
-    # Qué revisar: problemas del fichero, volumen bajo y lo apuntado desde el diálogo
     revisar = {}
     for p, d in datos.items():
         motivos = [txt for _, txt in d.get('problemas', [])]
@@ -314,32 +313,102 @@ def revisar(args):
         p = os.path.join(mix, a['mix']) if a.get('mix') else (a.get('path') or '')
         if p and os.path.isfile(p):
             revisar.setdefault(p, []).extend(f"apuntada el {a.get('fecha', '?')}: {m}" for m in a.get('motivos', []))
+    return revisar
 
-    db, db_ruta = abrir_db(args.db)
-    extra = args.extra if args.extra is not None else EXTRA_POR_DEFECTO + ([] if db else SIN_DB)
-    print(f"{len(paths)} ficheros en Mix · {len(revisar)} para revisar · buscando otras copias en "
-          f"{'la db ' + db_ruta if db else 'Navidrome'}" + (f" y en {', '.join(extra)}" if extra else ""))
-    idx = indice(db, extra, mix)
-    filas = []
-    for p in sorted(revisar, key=str.casefold):
-        d = datos.get(p) or ca.analizar(p)
-        artist, title, album, cands = candidatos(p, d, idx, db is None and not args.sin_navidrome)
-        cands_d = analizar_todo(cands, args.workers, "candidatos") if cands else {}
-        propuestas = []
-        for c, cd in cands_d.items():
-            if cd.get('md5') and cd.get('md5') == d.get('md5'):
-                continue  # la misma grabación: no arregla nada
-            if d.get('duracion') and cd.get('duracion') and abs(d['duracion'] - cd['duracion']) > MISMA_DURACION:
-                continue
-            if ca.mejor(cd, d):
-                propuestas.append(cd)
-        propuestas.sort(key=lambda x: (len(x.get('problemas', [])), -(ca.volumen(x) or -99)))
-        filas.append({'path': p, 'rel': os.path.relpath(p, mix), 'artist': artist, 'title': title,
-                      'motivos': revisar[p], 'datos': d, 'propuestas': propuestas,
-                      'buscar': {'orpheus': eb.url_orpheus(artist, title), 'texto': eb.texto(artist, title),
-                                 'torrents': [] if propuestas else torrents_orpheus(db, artist, album),
-                                 'spotify': None if propuestas else eb.url_spotify(artist, title, d.get('duracion'))}})
-    return mix, len(paths), filas
+
+def fila(p, d, motivos, mix, idx, db, usar_navidrome, workers):
+    """Una canción a revisar: sus datos, las copias mejores y, si no hay, dónde buscarla."""
+    artist, title, album, cands = candidatos(p, d, idx, usar_navidrome)
+    cands_d = analizar_todo(cands, workers, "candidatos") if cands else {}
+    propuestas = []
+    for c, cd in cands_d.items():
+        if cd.get('md5') and cd.get('md5') == d.get('md5'):
+            continue  # la misma grabación: no arregla nada
+        if d.get('duracion') and cd.get('duracion') and abs(d['duracion'] - cd['duracion']) > MISMA_DURACION:
+            continue
+        if ca.mejor(cd, d):
+            propuestas.append(cd)
+    propuestas.sort(key=lambda x: (len(x.get('problemas', [])), -(ca.volumen(x) or -99)))
+    return {'path': p, 'rel': os.path.relpath(p, mix), 'artist': artist, 'title': title,
+            'motivos': motivos, 'datos': d, 'propuestas': propuestas,
+            'buscar': {'orpheus': eb.url_orpheus(artist, title), 'texto': eb.texto(artist, title),
+                       'torrents': [] if propuestas else torrents_orpheus(db, artist, album),
+                       'spotify': None if propuestas else eb.url_spotify(artist, title, d.get('duracion'))}}
+
+
+def fichero_datos(mix):
+    return os.path.join(carpeta_compartida(mix), "revision_calidad.json")
+
+
+def leer_datos(mix):
+    try:
+        return json.load(open(fichero_datos(mix)))
+    except (OSError, ValueError):
+        return None
+
+
+def _guardar_json(ruta, datos):
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    tmp = f"{ruta}.tmp"
+    with open(tmp, 'w') as fh:
+        json.dump(datos, fh, ensure_ascii=False)
+    os.replace(tmp, ruta)
+
+
+@contextlib.contextmanager
+def bloqueo():
+    """Una sola revisión a la vez (cron de pepecono y la web comparten caché y resultados)."""
+    ruta = os.path.join(os.path.dirname(ca.CACHE), "revision.lock")
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta, 'w') as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def actualizar(mix, modo="todo", solo=(), db_ruta=None, extra=None, workers=2, usar_navidrome=True,
+               informe=None, log=print):
+    """Rehace la revisión y la guarda (JSON para la web e informe HTML estático en Mix).
+    modo «todo»: busca copias para todas; «nuevas»: solo para las que no estaban o han
+    cambiado de motivos, el resto se copia de la pasada anterior. `solo`: rutas que se
+    rehacen siempre (p. ej. la canción recién sustituida). Devuelve los datos guardados."""
+    mix = mix.rstrip('/')
+    with bloqueo():
+        log(f"Mix: {mix}")
+        paths = list(ficheros(mix))
+        datos = analizar_todo(paths, workers, "Mix")
+        revisar = que_revisar(mix, datos)
+        previo = leer_datos(mix) if modo != "todo" else None
+        previas = {f['path']: f for f in (previo or {}).get('filas', [])}
+        solo = set(solo)
+        db, db_ruta = abrir_db(db_ruta)
+        if extra is None:
+            extra = EXTRA_POR_DEFECTO + ([] if db else SIN_DB)
+        rehacer = [p for p in revisar if modo == "todo" or p in solo or p not in previas
+                   or previas[p].get('motivos') != revisar[p]]
+        log(f"{len(paths)} ficheros en Mix · {len(revisar)} para revisar · {len(rehacer)} buscando otras copias en "
+            f"{'la db ' + db_ruta if db else 'Navidrome'}" + (f" y en {', '.join(extra)}" if extra and rehacer else ""))
+        idx = indice(db, extra, mix) if rehacer else []
+        filas = []
+        for p in sorted(revisar, key=str.casefold):
+            if p in rehacer:
+                d = datos.get(p) or ca.analizar(p)
+                filas.append(fila(p, d, revisar[p], mix, idx, db, db is None and usar_navidrome, workers))
+            else:
+                f = previas[p]
+                # las propuestas que ya no existen (sustituidas, borradas) se quitan
+                f['propuestas'] = [c for c in f['propuestas'] if os.path.isfile(c['path'])]
+                f['datos'] = datos.get(p) or f['datos']
+                filas.append(f)
+        res = {'fecha': time.strftime('%Y-%m-%d %H:%M'), 'mix': mix, 'total': len(paths), 'modo': modo,
+               'filas': filas}
+        _guardar_json(fichero_datos(mix), res)
+        informe = informe or os.path.join(carpeta_compartida(mix), "revision_calidad.html")
+        with open(informe, 'w') as fh:
+            fh.write(pagina(res, base=os.path.dirname(informe)))
+        return res
 
 
 # ── informe ───────────────────────────────────────────────────────────────────
@@ -349,16 +418,28 @@ def enlace_sustituir(mix_rel, path):
     return "movermix://sustituir?" + urllib.parse.urlencode({'mix': mix_rel, 'path': path})
 
 
-def informe_html(mix, total, filas, destino):
-    base = os.path.dirname(destino)
+def pagina(res, base=None, web=False):
+    """HTML de la revisión. Estático (fichero en Mix, se abre en el PC): audio por ruta y
+    «Sustituir» con movermix://. Web (mover_mix en pepecono): audio servido por la web y
+    botones que llaman a su API."""
+    mix, total, filas = res['mix'], res['total'], res['filas']
 
     def _audio(path):
-        """Lo de Mix con ruta relativa (vale en las dos copias); lo demás, absoluto (NFS)."""
-        if path.startswith(mix + '/'):
+        if web:
+            src = 'audio?' + urllib.parse.urlencode({'p': path})
+        elif path.startswith(mix + '/'):
+            # lo de Mix con ruta relativa (vale en las dos copias); lo demás, absoluto (NFS)
             src = urllib.parse.quote(os.path.relpath(path, base))
         else:
             src = 'file://' + urllib.parse.quote(path)
         return f"<audio controls preload='none' src='{html.escape(src)}'></audio>"
+
+    def _sustituir(rel, path):
+        titulo = "La cambia en Mix por esta copia (misma carpeta y comentario); pide confirmación"
+        if web:
+            return (f" <button class='sust' data-mix='{html.escape(rel)}' data-path='{html.escape(path)}' "
+                    f"title='{titulo}'>Sustituir</button>")
+        return f" <a class='sust' href='{html.escape(enlace_sustituir(rel, path))}' title='{titulo}'>Sustituir</a>"
 
     con = [f for f in filas if f['propuestas']]
     solo_vol = lambda f: all(m.startswith('volumen bajo') for m in f['motivos'])
@@ -367,7 +448,7 @@ def informe_html(mix, total, filas, destino):
 
     def bloque(f):
         d = f['datos']
-        h = [f"<div class='f'><div class='n'>{html.escape(f['rel'])}</div>",
+        h = [f"<div class='f' data-rel='{html.escape(f['rel'])}'><div class='n'>{html.escape(f['rel'])}</div>",
              f"<div class='r'>{_audio(f['path'])} <span>{html.escape(ca.resumen(d))}</span></div>",
              "<ul>" + "".join(f"<li>{html.escape(m)}</li>" for m in f['motivos']) + "</ul>"]
         for c in f['propuestas'][:3]:
@@ -375,9 +456,7 @@ def informe_html(mix, total, filas, destino):
             h.append(f"<div class='c'>→ <code>{html.escape(c['path'])}</code><br>{_audio(c['path'])} "
                      f"<span>{html.escape(ca.resumen(c))} · {dv:+.1f} LU</span>"
                      + "".join(f" <b class='p'>{html.escape(t)}</b>" for _, t in c.get('problemas', []))
-                     + f" <a class='sust' href='{html.escape(enlace_sustituir(f['rel'], c['path']))}' "
-                       "title='La cambia en Mix por esta copia (misma carpeta y comentario); pide confirmación'>"
-                       "Sustituir</a></div>")
+                     + _sustituir(f['rel'], c['path']) + "</div>")
         if not f['propuestas']:
             b = f['buscar']
             txt = html.escape(b['texto'])
@@ -397,25 +476,91 @@ def informe_html(mix, total, filas, destino):
 <style>
 body{{background:#1a1b26;color:#c0caf5;font:14px/1.45 system-ui,sans-serif;margin:24px;max-width:1200px}}
 h1{{color:#7aa2f7}} h2{{color:#e0af68;margin-top:32px}} a{{color:#7dcfff}}
-.sust{{background:#9ece6a;color:#1a1b26;border-radius:5px;padding:2px 10px;margin-left:8px;text-decoration:none;font-weight:600}} .sust:hover{{background:#b9f27c}}
+.sust{{background:#9ece6a;color:#1a1b26;border:0;border-radius:5px;padding:2px 10px;margin-left:8px;text-decoration:none;font:600 13px system-ui;cursor:pointer}} .sust:hover{{background:#b9f27c}}
+.sust:disabled{{background:#565f89;cursor:wait}} .f.hecha{{opacity:.45}} .ok{{color:#9ece6a}} .mal{{color:#f7768e}}
+.barra{{position:sticky;top:0;background:#1a1b26;padding:8px 0;z-index:2;display:flex;gap:10px;align-items:center}}
+.barra button{{background:#7aa2f7;color:#1a1b26;border:0;border-radius:5px;padding:5px 12px;font:600 13px system-ui;cursor:pointer}}
+.barra button:disabled{{background:#565f89;cursor:wait}} #estado{{color:#a9b1d6}}
 .f{{background:#24283b;border-radius:8px;padding:10px 14px;margin:10px 0}}
 .n{{color:#bb9af7;font-family:monospace}} .r,.c{{margin:4px 0}} .c{{color:#9ece6a}}
 audio{{height:28px;vertical-align:middle}} ul{{margin:4px 0;color:#ff9e64}} .p{{color:#f7768e}}
 .s{{color:#a9b1d6}} code{{color:#9ece6a}}
 </style></head><body>
 <h1>Revisión de calidad de Mix</h1>
-<p>{time.strftime('%Y-%m-%d %H:%M')} · {html.escape(mix)} · {total} ficheros · {len(filas)} para revisar ·
-{len(con)} con otra copia mejor encontrada. Solo es una propuesta: no se ha cambiado nada.</p>
+{BARRA if web else ''}
+<p>{html.escape(res.get('fecha', ''))} · {html.escape(mix)} · {total} ficheros · {len(filas)} para revisar ·
+{len(con)} con otra copia mejor encontrada.{'' if web else ' Solo es una propuesta: no se ha cambiado nada.'}</p>
 <h2>Con otra copia mejor ({len(con)})</h2>{''.join(bloque(f) for f in con) or '<p>Ninguna.</p>'}
 <h2>Sin otra copia: buscarla ({len(sin)})</h2>{''.join(bloque(f) for f in sin) or '<p>Ninguna.</p>'}
 <details><summary><h2 style="display:inline">Solo volumen bajo, sin otra copia ({len(vol)})</h2></summary>
 <p>Suenan más de {VOLUMEN_BAJO_LU:g} LU por debajo de la mediana de su carpeta. Muchas son masters antiguos
 y está bien así; escúchalas por si alguna merece buscar otra edición.</p>
 {''.join(bloque(f) for f in vol) or '<p>Ninguna.</p>'}</details>
-</body></html>"""
-    os.makedirs(os.path.dirname(destino), exist_ok=True)
-    with open(destino, 'w') as fh:
-        fh.write(doc)
+{SCRIPT if web else ''}</body></html>"""
+    return doc
+
+
+BARRA = """<div class="barra">
+<button id="nuevas" title="Analiza las canciones nuevas de Mix y busca copias solo para lo que ha cambiado">Actualizar</button>
+<button id="todo" title="Vuelve a buscar otra copia para todas las canciones con problemas">Actualizar todo</button>
+<span id="estado"></span></div>"""
+
+SCRIPT = """<script>
+const estado = document.getElementById('estado');
+const botones = () => document.querySelectorAll('button');
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+async function esperar(job, cada) {
+  for (;;) {
+    const st = await api('jobs/' + job);
+    if (cada) cada(st);
+    if (st.state === 'done' || st.state === 'error') return st;
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+async function actualizar(modo) {
+  botones().forEach(b => b.disabled = true);
+  estado.textContent = modo === 'todo' ? 'Buscando copias para todas…' : 'Buscando canciones nuevas…';
+  try {
+    const {job} = await api('actualizar?modo=' + modo, {method: 'POST'});
+    const st = await esperar(job, s => { if (s.log && s.log.length) estado.textContent = s.log[s.log.length - 1]; });
+    if (st.state !== 'done') throw new Error(st.error);
+    location.reload();
+  } catch (e) {
+    estado.innerHTML = '<span class="mal">No se pudo actualizar: ' + e.message + '</span>';
+    botones().forEach(b => b.disabled = false);
+  }
+}
+document.getElementById('nuevas').onclick = () => actualizar('nuevas');
+document.getElementById('todo').onclick = () => actualizar('todo');
+document.querySelectorAll('.sust').forEach(b => b.onclick = async () => {
+  if (!confirm('¿Cambiar en Mix\n\n' + b.dataset.mix + '\n\npor esta copia?\n\n' + b.dataset.path +
+               '\n\nQueda en la misma carpeta, con el mismo comentario; la vieja se borra solo si todo sale bien.')) return;
+  const caja = b.closest('.f');
+  const msg = document.createElement('div');
+  caja.appendChild(msg);
+  caja.querySelectorAll('.sust').forEach(x => x.disabled = true);
+  msg.textContent = 'Sustituyendo…';
+  try {
+    const {job} = await api('sustituir', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                          body: JSON.stringify({mix: b.dataset.mix, path: b.dataset.path})});
+    const st = await esperar(job);
+    if (st.state !== 'done') throw new Error(st.error);
+    caja.classList.add('hecha');
+    msg.className = 'ok';
+    msg.textContent = '✓ ' + (st.messages || []).filter(m => m && !m.includes('/')).join(' · ') +
+                      ' — revisada de nuevo; recarga para ver cómo queda';
+  } catch (e) {
+    msg.className = 'mal';
+    msg.textContent = 'No se pudo: ' + e.message;
+    caja.querySelectorAll('.sust').forEach(x => x.disabled = false);
+  }
+});
+</script>"""
 
 
 def main():
@@ -433,11 +578,10 @@ def main():
     if not args.mix or not os.path.isdir(args.mix):
         sys.exit("No encuentro Mix: usa --mix")
     args.mix = args.mix.rstrip('/')
-    args.informe = args.informe or os.path.join(carpeta_compartida(args.mix), "revision_calidad.html")
 
-    mix, total, filas = revisar(args)
-    informe_html(mix, total, filas, args.informe)
-
+    res = actualizar(args.mix, "todo", db_ruta=args.db, extra=args.extra, workers=args.workers,
+                     usar_navidrome=not args.sin_navidrome, informe=args.informe)
+    filas = res['filas']
     con = sum(1 for f in filas if f['propuestas'])
     # Novedades respecto a la pasada anterior
     try:
@@ -450,7 +594,7 @@ def main():
         json.dump(sorted(ahora), fh)
     nuevas = [f for f in filas if f['rel'] not in antes]
 
-    rel_informe = os.path.relpath(args.informe, args.mix)
+    rel_informe = os.path.relpath(args.informe or os.path.join(carpeta_compartida(args.mix), 'revision_calidad.html'), args.mix)
     print(f"\n{len(filas)} para revisar, {con} con otra copia mejor, {len(nuevas)} nuevas desde la última "
           f"pasada. Informe en Mix: {rel_informe}")
     # En --resumen (cron con tg_run) no se imprimen los motivos: «errores al decodificar»
