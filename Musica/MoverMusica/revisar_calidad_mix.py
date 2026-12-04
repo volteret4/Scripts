@@ -36,7 +36,7 @@ TEMP_POR_DEFECTO = [p for p in ("/mnt/NFS/moode/temp", "/mnt/NFS/lidarr/torrents
 INFORME = os.path.expanduser("~/.cache/mover_mix/revision_calidad.html")
 ESTADO = os.path.expanduser("~/.cache/mover_mix/revision_calidad.json")
 PENDIENTES = os.path.expanduser("~/.local/share/mover_mix/buscar_mejor_version.json")
-VOLUMEN_BAJO_LU = 6.0     # por debajo de la mediana de su carpeta (los géneros suenan distinto)
+VOLUMEN_BAJO_LU = 7.0     # por debajo de la mediana de su carpeta (con 6 salían 134 de 2.700, muchas masters viejos)
 MIN_CARPETA = 6           # canciones con volumen medido para fiarse de la mediana
 MISMA_DURACION = 10       # s: más diferencia es otro edit, no otra copia de la misma
 
@@ -270,7 +270,9 @@ def _audio(path):
 
 def informe_html(mix, total, filas, destino):
     con = [f for f in filas if f['propuestas']]
-    sin = [f for f in filas if not f['propuestas']]
+    solo_vol = lambda f: all(m.startswith('volumen bajo') for m in f['motivos'])
+    sin = [f for f in filas if not f['propuestas'] and not solo_vol(f)]
+    vol = [f for f in filas if not f['propuestas'] and solo_vol(f)]
 
     def bloque(f):
         d = f['datos']
@@ -305,6 +307,10 @@ audio{{height:28px;vertical-align:middle}} ul{{margin:4px 0;color:#ff9e64}} .p{{
 {len(con)} con otra copia mejor encontrada. Solo es una propuesta: no se ha cambiado nada.</p>
 <h2>Con otra copia mejor ({len(con)})</h2>{''.join(bloque(f) for f in con) or '<p>Ninguna.</p>'}
 <h2>Sin otra copia: buscarla ({len(sin)})</h2>{''.join(bloque(f) for f in sin) or '<p>Ninguna.</p>'}
+<details><summary><h2 style="display:inline">Solo volumen bajo, sin otra copia ({len(vol)})</h2></summary>
+<p>Suenan más de {VOLUMEN_BAJO_LU:g} LU por debajo de la mediana de su carpeta. Muchas son masters antiguos
+y está bien así; escúchalas por si alguna merece buscar otra edición.</p>
+{''.join(bloque(f) for f in vol) or '<p>Ninguna.</p>'}</details>
 </body></html>"""
     os.makedirs(os.path.dirname(destino), exist_ok=True)
     with open(destino, 'w') as fh:

@@ -191,7 +191,10 @@ def _medir(path, duracion):
     if p.returncode and not res['errores']:
         res['errores'] = [l for l in err.strip().splitlines()[-3:]]
     frames = re.findall(r't:\s*([\d.]+).*?M:\s*(-?[\d.]+)\s+S:\s*(-?[\d.]+)', err)
-    res['decodificado'] = float(frames[-1][0]) if frames else None
+    # El tiempo decodificado sale de todas las líneas, también las de silencio digital (M: nan)
+    tiempos = re.findall(r'\] t:\s*([\d.]+)', err)
+    res['decodificado'] = float(tiempos[-1]) + 0.1 if tiempos else None
+    res['falta_ok'] = True
     short = sorted(float(s) for _, m, s in frames if float(m) > -70 and float(s) > -70)
     res['lufs_fuerte'] = round(short[min(len(short) - 1, int(0.95 * len(short)))], 1) if short else None
     summary = err[err.rfind('Summary:'):] if 'Summary:' in err else ''
@@ -214,11 +217,25 @@ def _medir(path, duracion):
     return res
 
 
+def _decodificado(path):
+    """Segundos que se decodifican de verdad (decodificación rápida, sin filtros)."""
+    p = _run(['ffmpeg', '-nostdin', '-v', 'error', '-stats', '-i', path, '-map', '0:a:0', '-f', 'null', '-'])
+    t = re.findall(r'time=(\d+):(\d+):([\d.]+)', p.stderr)
+    return int(t[-1][0]) * 3600 + int(t[-1][1]) * 60 + float(t[-1][2]) if t else None
+
+
 def analizar(path, usar_cache=True):
     """Todo lo que se mide de un fichero (dict). Lento la primera vez (una decodificación)."""
     path = os.path.realpath(path)
     md5, data, stat = _cached(path, need_full=True) if usar_cache else (None, None, None)
     if data:
+        # Caché de antes de corregir el silencio final: rehacer solo la medida de duración
+        if (data.get('falta') or 0) > CORTE_SEGUNDOS and not data.get('falta_ok'):
+            dec = _decodificado(path)
+            if dec is not None:
+                data['decodificado'], data['falta'] = dec, round((data.get('duracion') or dec) - dec, 1)
+            data['falta_ok'] = True
+            _store(path, stat, md5, data)
         data['problemas'] = problemas(data)  # los umbrales pueden haber cambiado
         return data
     if stat is None:
