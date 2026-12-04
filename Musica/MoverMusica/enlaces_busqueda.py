@@ -24,9 +24,21 @@ ENVS = [os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"),
         os.path.expanduser("~/Scripts/utilities/open_search_links/music_player/.env")]
 
 
+CIFRADO = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".encrypted.env")
+
+
 def _clave_odesli():
     if os.environ.get("ODESLI_API_KEY"):
         return os.environ["ODESLI_API_KEY"]
+    # Como en el resto de scripts: .encrypted.env con sops+age (pepecono tiene su clave age)
+    if os.path.exists(CIFRADO):
+        try:
+            from sopsdotenv import load_sops_env
+            load_sops_env(CIFRADO)
+            if os.environ.get("ODESLI_API_KEY"):
+                return os.environ["ODESLI_API_KEY"]
+        except Exception as e:
+            print(f"No se pudo descifrar {CIFRADO}: {e}")
     for f in ENVS:
         try:
             for line in open(f):
