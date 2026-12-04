@@ -4,7 +4,7 @@
 Cada carpeta AAAA-MM-DD de auto-dietpi trae discos; el disco va a la lista
 «AAAA-MM <Supergénero>» (p. ej. «2026-11 Techno») del usuario de Navidrome.
 
-El género sale del servicio generos de REPEAT-ONE (no se escribe nada en los
+El género sale del servicio generos de tumtumpa (no se escribe nada en los
 ficheros):
   1. el que esté guardado o escrito en la web de generos para ese disco;
   2. si no, las propuestas de generos (etiqueta del fichero, carpeta, Last.fm,
