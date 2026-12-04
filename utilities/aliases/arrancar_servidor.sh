@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
 # Script Name: arrancar_servidor.sh
-# Description: Pregunta qué hacer con el servidor (P: Proxmox, W: Windows, A: Apagar) y se lo pide a pepecono,
-#              que es quien lo arranca o lo apaga (está 24/7; el móvil usa su web en http://192.168.1.133:8781).
+# Description: Pregunta qué hacer con la máquina de juegos .222 (E: Encender, A: Apagar) y se lo pide a pepecono,
+#              que es quien la enciende o la apaga (está 24/7; el móvil usa su web en http://192.168.1.133:8781).
 #              Desde una terminal pregunta ahí; sin terminal (atajo de awesomewm) usa un popup de rofi.
-#              Apagar apaga el sistema que esté encendido (Proxmox o Windows), siempre tras confirmar.
-# Uso:         arrancar_servidor.sh [proxmox|windows|apagar]
+#              Apagar siempre pide confirmación (y dice si está en uso).
+# Uso:         arrancar_servidor.sh [encender|apagar]
 #
 set -uo pipefail
 
@@ -39,14 +39,13 @@ popup() {
 ask_target() {
     local answer
     if has_tty; then
-        read -r -n 1 -p "¿Servidor? [P]roxmox / [W]indows / [A]pagar: " answer
+        read -r -n 1 -p "¿Máquina de juegos? [E]ncender / [A]pagar: " answer
         echo
     else
-        answer=$(popup "Servidor" "Proxmox" "Windows" "Apagar")
+        answer=$(popup "Servidor" "Encender" "Apagar")
     fi
     case "${answer,,}" in
-        p*) echo "proxmox" ;;
-        w*) echo "windows" ;;
+        e*) echo "encender" ;;
         a*) echo "apagar" ;;
     esac
 }
@@ -80,9 +79,9 @@ run_remote() {
 target="${1:-$(ask_target)}"
 [[ -z "$target" ]] && { echo "Cancelado"; exit 0; }
 case "$target" in
-    proxmox | windows) pedido="arranque $target"; accion="arrancar $target" ;;
-    apagar) pedido="apague el servidor"; accion="apagar el servidor" ;;
-    *) die "Destino no válido: $target (usa proxmox, windows o apagar)" ;;
+    encender | proxmox | windows) target=encender; pedido="encienda la máquina de juegos"; accion="encenderla" ;;
+    apagar) pedido="apague la máquina de juegos"; accion="apagarla" ;;
+    *) die "Destino no válido: $target (usa encender o apagar)" ;;
 esac
 
 info "Pidiendo a pepecono que $pedido..."
