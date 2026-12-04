@@ -3111,6 +3111,39 @@ def mover_api(method, path, **kw):
     return r.json()
 
 
+# Respuestas de pepecono cuando la ruta no existe allí (la canción está solo en este PC)
+NO_EN_PEPECONO = ("Ruta fuera de la biblioteca", "No encuentro el archivo")
+IMG_EXTS = ('.jpg', '.jpeg', '.png', '.webp')
+CARATULAS = ("cover", "folder", "front", "album", "albumart", "portada", "caratula", "carátula")
+
+
+def subir_a_pepecono(path):
+    """Sube a pepecono una canción que solo está en los discos de este PC, con los .cue
+    y la carátula de su carpeta. Devuelve la ruta que tiene allí (se borra al copiarla)."""
+    def put(file_path, folder=None):
+        params = {'name': os.path.basename(file_path)}
+        if folder:
+            params['dir'] = folder
+        with open(file_path, 'rb') as fh:
+            return mover_api('POST', '/api/upload', params=params, data=fh, timeout=900)
+
+    show_notification("Mix", f"Subiendo a pepecono: {os.path.basename(path)}")
+    r = put(path)
+    carpeta = os.path.dirname(path)
+    try:
+        extras = os.listdir(carpeta)
+    except OSError:
+        extras = []
+    cues = [f for f in extras if f.lower().endswith('.cue')]
+    imgs = sorted((f for f in extras if f.lower().endswith(IMG_EXTS)),
+                  key=lambda f: not os.path.splitext(f)[0].lower().startswith(CARATULAS))[:2]
+    for f in cues + imgs:
+        full = os.path.join(carpeta, f)
+        if os.path.isfile(full) and os.path.getsize(full) < 30 * 1024 * 1024:
+            put(full, r['dir'])
+    return r['path']
+
+
 def esperar_local(rel_path, timeout=90):
     """Ruta local del archivo cuando Syncthing lo trae de pepecono, o None si no llega a tiempo."""
     local = os.path.join("/mnt/windows/Mix", rel_path)
@@ -3148,7 +3181,15 @@ def main():
         if track_info.get('length'):
             params['length'] = track_info['length']
 
-        a = mover_api('GET', '/api/analyze', params=params)
+        try:
+            a = mover_api('GET', '/api/analyze', params=params)
+        except Exception as e:
+            # Solo está en los discos de este PC: se sube para esta copia
+            local = ref.get('path')
+            if not (local and os.path.isfile(local) and any(m in str(e) for m in NO_EN_PEPECONO)):
+                raise
+            params['path'] = subir_a_pepecono(local)
+            a = mover_api('GET', '/api/analyze', params=params)
         cue = a.get('cue')
         cue_choice = None
         if cue and cue.get('chosen') is None:
