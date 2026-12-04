@@ -3117,9 +3117,18 @@ IMG_EXTS = ('.jpg', '.jpeg', '.png', '.webp')
 CARATULAS = ("cover", "folder", "front", "album", "albumart", "portada", "caratula", "carátula")
 
 
+def borrar_subida(upload_dir):
+    """Borra en pepecono una subida que no se llegó a copiar (cancelada o con error)."""
+    try:
+        mover_api('DELETE', f"/api/upload/{upload_dir}", timeout=30)
+    except Exception as e:
+        print(f"No se pudo borrar la subida {upload_dir} en pepecono: {e}")
+
+
 def subir_a_pepecono(path):
     """Sube a pepecono una canción que solo está en los discos de este PC, con los .cue
-    y la carátula de su carpeta. Devuelve la ruta que tiene allí (se borra al copiarla)."""
+    y la carátula de su carpeta. Devuelve (ruta allí, carpeta de la subida): pepecono la
+    borra al copiarla; si no se copia, hay que llamar a borrar_subida."""
     def put(file_path, folder=None):
         params = {'name': os.path.basename(file_path)}
         if folder:
@@ -3137,11 +3146,30 @@ def subir_a_pepecono(path):
     cues = [f for f in extras if f.lower().endswith('.cue')]
     imgs = sorted((f for f in extras if f.lower().endswith(IMG_EXTS)),
                   key=lambda f: not os.path.splitext(f)[0].lower().startswith(CARATULAS))[:2]
-    for f in cues + imgs:
-        full = os.path.join(carpeta, f)
-        if os.path.isfile(full) and os.path.getsize(full) < 30 * 1024 * 1024:
-            put(full, r['dir'])
-    return r['path']
+    try:
+        for f in cues + imgs:
+            full = os.path.join(carpeta, f)
+            if os.path.isfile(full) and os.path.getsize(full) < 30 * 1024 * 1024:
+                put(full, r['dir'])
+    except BaseException:
+        borrar_subida(r['dir'])
+        raise
+    return r['path'], r['dir']
+
+
+def buscar_en_pepecono(track_info):
+    """Antes de subir nada: ¿tiene ya pepecono la canción (base de datos de Navidrome)?
+    Devuelve {'path': ruta en la biblioteca o None, 'mix': [copias en Mix]}."""
+    params = {k: track_info.get(k) or '' for k in ('artist', 'title', 'album')}
+    if not (params['artist'] and params['title']):
+        return {'path': None, 'mix': []}
+    if track_info.get('length'):
+        params['length'] = track_info['length']
+    try:
+        return mover_api('GET', '/api/lookup', params=params, timeout=30)
+    except Exception as e:
+        print(f"Sin comprobación previa en pepecono: {e}")
+        return {'path': None, 'mix': []}
 
 
 def esperar_local(rel_path, timeout=90):
@@ -3165,6 +3193,8 @@ def main():
     app = QApplication(sys.argv)
     apply_tokyo_night_theme(app)
 
+    upload_dir = None   # subida a pepecono que hay que borrar si no se llega a copiar
+    copiado = False
     try:
         if not MOVER_MIX_TOKEN:
             raise Exception("Falta MOVER_MIX_TOKEN en el .env de MoverMusica")
@@ -3188,7 +3218,23 @@ def main():
             local = ref.get('path')
             if not (local and os.path.isfile(local) and any(m in str(e) for m in NO_EN_PEPECONO)):
                 raise
-            params['path'] = subir_a_pepecono(local)
+            # Antes de subir, mirar en la base de datos de pepecono si ya la tiene
+            found = buscar_en_pepecono(track_info)
+            if found.get('path'):
+                show_notification("Mix", f"Ya está en pepecono, no hace falta subirla:\n{found['path']}")
+                params['path'] = found['path']
+            else:
+                if found.get('mix'):
+                    lista = "\n".join(f"• {m}" for m in found['mix'][:8])
+                    resp = QMessageBox.question(
+                        None, "Ya está en Mix",
+                        f"Esta canción solo está en este PC, pero Mix ya tiene:\n{lista}\n\n¿Subirla igualmente?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.No)
+                    if resp != QMessageBox.StandardButton.Yes:
+                        show_notification("Cancelado", "Operación cancelada", urgent=True)
+                        return
+                params['path'], upload_dir = subir_a_pepecono(local)
             a = mover_api('GET', '/api/analyze', params=params)
         cue = a.get('cue')
         cue_choice = None
@@ -3271,6 +3317,7 @@ def main():
                 break
         if st.get('state') != 'done':
             raise Exception(st.get('error') or "pepecono no terminó a tiempo")
+        copiado = True
 
         msgs = st.get('messages', [])
         rel = msgs[-1] if msgs and msgs[-1].lower().endswith(MusicMover.AUDIO_EXTS) else None
@@ -3302,6 +3349,11 @@ def main():
 
     except Exception as e:
         QMessageBox.critical(None, "Error", str(e))
+    finally:
+        # Cancelada o fallida: que la subida no se quede en pepecono hasta la purga diaria
+        # (si la copia sigue en marcha allí, pepecono no la borra y lo hace al terminar)
+        if upload_dir and not copiado:
+            borrar_subida(upload_dir)
 
     sys.exit()
 
