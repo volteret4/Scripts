@@ -3135,21 +3135,29 @@ def subir_a_pepecono(path, cancel=None, on_dir=None):
     y la carátula de su carpeta. Devuelve (ruta allí, carpeta de la subida): pepecono la
     borra al copiarla; si no se copia, hay que llamar a borrar_subida.
     cancel: threading.Event que corta la subida a mitad; on_dir(dir) avisa de la carpeta."""
-    def chunks(fh):
+    def chunks(fh, digest):
         while True:
             if cancel is not None and cancel.is_set():
                 raise SubidaCancelada()
             block = fh.read(1024 * 1024)
             if not block:
                 return
+            digest.update(block)
             yield block
 
     def put(file_path, folder=None):
-        params = {'name': os.path.basename(file_path)}
+        """Sube un fichero y comprueba que en pepecono quedó idéntico (tamaño y SHA-256)."""
+        params = {'name': os.path.basename(file_path), 'size': os.path.getsize(file_path)}
         if folder:
             params['dir'] = folder
+        digest = hashlib.sha256()
         with open(file_path, 'rb') as fh:
-            return mover_api('POST', '/api/upload', params=params, data=chunks(fh), timeout=900)
+            r = mover_api('POST', '/api/upload', params=params, data=chunks(fh, digest), timeout=900)
+        if r.get('size') != params['size'] or r.get('sha256') != digest.hexdigest():
+            borrar_subida(r['dir'])
+            raise Exception(f"{os.path.basename(file_path)} llegó a pepecono distinto del original "
+                            f"({r.get('size')} de {params['size']} bytes); se ha borrado la subida")
+        return r
 
     show_notification("Mix", f"Subiendo a pepecono: {os.path.basename(path)}")
     r = put(path)
