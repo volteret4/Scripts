@@ -14,8 +14,8 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     snapshot)
         exec "$HOME/Scripts/kopia/kopia-notify.sh" "Snapshot arcolinux" -- "$HOME/Scripts/kopia/snapshot_arcolinux.sh"
         ;;
-    wake-proxmox)
-        exec "$HOME/Scripts/kopia/kopia-notify.sh" "Despertar proxmox manual" -- "$HOME/Scripts/kopia/wake_proxmox.sh"
+    wake-proxmox|despertar)   # wake-proxmox: nombre viejo que aún puede mandar el dashboard
+        exec "$HOME/Scripts/kopia/kopia-notify.sh" "Despertar máquina de juegos manual" -- "$HOME/Scripts/kopia/despertar_juegos.sh"
         ;;
     status)
         mkdir -p "$STATUS_DIR"

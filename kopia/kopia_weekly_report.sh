@@ -19,12 +19,11 @@ send_telegram() {
         --data-urlencode "text=$1" >/dev/null
 }
 
-# Necesitamos leer el repo (en el lxc-docker dentro de proxmox) para poder
-# comprobar qué días hubo snapshot. Si no lo despertamos aquí, un proxmox
-# apagado haría que todos los días salieran como ❌ por error de lectura,
-# no porque falten backups de verdad.
-"$SCRIPT_DIR/wake_proxmox.sh" >/dev/null 2>&1
-KOPIA_REPO_HOST="192.168.1.89"
+# Necesitamos leer el repo (servidor kopia en la máquina de juegos .222) para poder
+# comprobar qué días hubo snapshot. Si no la despertamos aquí, apagada haría que
+# todos los días salieran como ❌ por error de lectura, no porque falten backups.
+"$SCRIPT_DIR/despertar_juegos.sh" >/dev/null 2>&1
+KOPIA_REPO_HOST="192.168.1.222"
 KOPIA_REPO_PORT=51515
 repo_ready=0
 for i in $(seq 1 30); do

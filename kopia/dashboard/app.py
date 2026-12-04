@@ -13,7 +13,7 @@ app = Flask(__name__)
 
 HOME = "/home/pepe"
 STATUS_DIR = f"{HOME}/.cache/kopia-status"
-KOPIA_UI_URL = "https://192.168.1.89:51515"
+KOPIA_UI_URL = "https://192.168.1.222:51515"
 
 ARCOLINUX_SOURCES = [
     ("chezmoi", "/home/huan/.local/share/chezmoi"),
@@ -287,8 +287,8 @@ def trigger_arcolinux():
 @app.route("/api/trigger/wake-proxmox", methods=["POST"])
 def trigger_wake():
     ok = run_bg("wake_proxmox", [
-        f"{HOME}/Scripts/kopia/kopia-notify.sh", "Despertar proxmox manual", "--",
-        f"{HOME}/Scripts/kopia/wake_proxmox.sh",
+        f"{HOME}/Scripts/kopia/kopia-notify.sh", "Despertar máquina de juegos manual", "--",
+        f"{HOME}/Scripts/kopia/despertar_juegos.sh",
     ])
     return jsonify({"started": ok})
 
@@ -328,7 +328,7 @@ PAGE = """<!doctype html>
 <div class="actions">
   <button onclick="trigger('snapshot/pepecono')">Snapshot pepecono ahora</button>
   <button onclick="trigger('snapshot/arcolinux')">Snapshot arcolinux ahora</button>
-  <button onclick="trigger('wake-proxmox')">Despertar proxmox</button>
+  <button onclick="trigger('wake-proxmox')">Despertar máquina de juegos</button>
 </div>
 <h3 style="margin-top:2rem">Log</h3>
 <div class="actions">
