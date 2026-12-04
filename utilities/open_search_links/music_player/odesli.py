@@ -2,17 +2,26 @@
 # -*- coding: utf-8 -*-
 #
 # Script Name: odesli.py
-# Description: Script unificado para obtener enlaces de Odesli desde DeaDBeeF o Airsonic
-#              SIN dependencia de Spotify. Usa MusicBrainz → Deezer → YouTube Music como fallback.
+# Description: Enlace de Odesli del álbum que suena, sin depender de Spotify.
+#              Lee el reproductor por MPRIS (Supersonic, DeaDBeeF, Strawberry...),
+#              Navidrome (getNowPlaying, cualquier cliente) o DeaDBeeF directo.
+#              Usa MusicBrainz → Deezer → YouTube Music para la URL de partida.
 # Author: volteret4
 # Repository: https://github.com/volteret4/
 # License:
 # Notes:
-#   Dependencies: - python3, requests, dotenv, subprocess, hashlib
-#                - deadbeef reproductor (opcional)
-#                - airsonic-advanced server (opcional)
+#   Dependencies: - python3, requests, dotenv
+#                - playerctl (MPRIS)
+#                - servidor Navidrome (opcional): NAVIDROME_URL, NAVIDROME_USER,
+#                  NAVIDROME_PASSWORD en .env (URL sin /rest)
 #                - dunst para notificaciones
 #                - copyq para portapapeles
+#
+# ORIGEN DEL TRACK (en orden):
+#   1. Reproductor MPRIS sonando (los de navegador sin álbum se saltan)
+#   2. Navidrome: lo que suena en cualquier cliente (navegador, móvil...)
+#   3. DeaDBeeF --nowplaying, solo si está abierto
+#   4. Reproductor MPRIS en pausa
 #
 # FUENTES DE URL (en orden de prioridad):
 #   1. MusicBrainz  → gratuito, sin API key, muy completo
@@ -20,18 +29,6 @@
 #   3. YouTube Music → búsqueda por nombre, no requiere API key
 #
 # ODESLI: define ODESLI_API_KEY en .env para autenticarte con la API
-#
-# IMPORTANTE - Configuración de Airsonic-Advanced:
-#   AUTENTICACIÓN: Por defecto usa password en texto plano (parámetro 'p')
-#   Si tu servidor requiere token+salt, configura AIRSONIC_USE_PLAIN_PASSWORD=false en .env
-#
-#   Para autenticación con token+salt (más seguro):
-#   El usuario debe estar configurado con un método de encriptación "decodable"
-#   (como AES, no bcrypt). Para cambiar esto:
-#   1. Ve a Settings > Users en Airsonic-Advanced
-#   2. Edita el usuario que usarás para la API
-#   3. En "Credential encryption", selecciona "AES" (o cualquier opción decodable)
-#   4. Guarda y vuelve a configurar la contraseña del usuario
 
 import os
 import sys
@@ -51,12 +48,10 @@ class OdesliManager:
         # Cargar variables de entorno
         load_dotenv(dotenv_path="/home/huan/Scripts/utilities/open_search_links/music_player/.env")
 
-        # Configuración de Airsonic-Advanced
-        self.airsonic_url = os.getenv('AIRSONIC_URL', 'http://localhost:4040')
-        self.airsonic_user = os.getenv('AIRSONIC_USER')
-        self.airsonic_password = os.getenv('AIRSONIC_PASSWORD')
-        self.airsonic_client = os.getenv('AIRSONIC_CLIENT', 'odesli-script')
-        self.airsonic_use_plain = os.getenv('AIRSONIC_USE_PLAIN_PASSWORD', 'true').lower() == 'true'
+        # Configuración de Navidrome (API Subsonic)
+        self.navidrome_url = os.getenv('NAVIDROME_URL', '').rstrip('/')
+        self.navidrome_user = os.getenv('NAVIDROME_USER')
+        self.navidrome_password = os.getenv('NAVIDROME_PASSWORD')
 
         # Configuración de Odesli
         self.odesli_api_key = os.getenv('ODESLI_API_KEY')
@@ -70,45 +65,74 @@ class OdesliManager:
         self.artist_for_search = ""
         self.path_album = ""
         self.source = ""
+        self.cover_path = None
 
     # ──────────────────────────────────────────────
     #  OBTENER INFO DEL TRACK
     # ──────────────────────────────────────────────
 
     def get_current_track_info(self):
-        """Obtiene información del track actual desde DeaDBeeF o Airsonic"""
+        """Obtiene artista/álbum/título de lo que suena (ver ORIGEN DEL TRACK)"""
+        if self._get_mpris_info(paused=False):
+            return True
+        if self._get_navidrome_info():
+            self.source = "navidrome"
+            return True
         if self._get_deadbeef_info():
             self.source = "deadbeef"
             return True
-
-        print("DeaDBeeF no está reproduciendo, intentando con Airsonic...")
-        if self._get_airsonic_info():
-            self.source = "airsonic"
+        if self._get_mpris_info(paused=True):
             return True
 
-        self.notify_error("Error", "No hay reproducción activa en DeaDBeeF ni Airsonic")
+        self.notify_error("Error", "No suena nada (MPRIS, Navidrome ni DeaDBeeF)")
+        return False
+
+    def _playerctl(self, *args):
+        try:
+            r = subprocess.run(['playerctl', *args], capture_output=True, text=True, timeout=3)
+            return r.stdout.strip() if r.returncode == 0 else ""
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            return ""
+
+    def _get_mpris_info(self, paused):
+        """Primer reproductor MPRIS sonando (o en pausa) que tenga artista y álbum"""
+        estado = "Paused" if paused else "Playing"
+        sep = "\x1f"
+        fmt = sep.join(['{{artist}}', '{{album}}', '{{title}}', '{{xesam:url}}', '{{mpris:artUrl}}'])
+        for player in self._playerctl('-l').splitlines():
+            if self._playerctl('-p', player, 'status') != estado:
+                continue
+            campos = self._playerctl('-p', player, 'metadata', '--format', fmt).split(sep)
+            if len(campos) != 5:
+                continue
+            artist, album, title, url, art = campos
+            if not artist or not album:
+                print(f"[MPRIS] {player}: sin artista o álbum, se salta")
+                continue
+
+            self.artist, self.album, self.title = artist, album, title
+            self.source = player.split('.')[0]
+            if url.startswith('file://'):
+                self.path_album = str(Path(urllib.parse.unquote(url[7:])).parent)
+            if art.startswith('file://'):
+                self.cover_path = urllib.parse.unquote(art[7:])
+            print(f"[MPRIS {player}] {self.artist} - {self.album} - {self.title}")
+            return True
         return False
 
     def _get_deadbeef_info(self):
-        """Obtiene información del track actual desde DeaDBeeF"""
+        """Obtiene información del track actual desde DeaDBeeF (solo si está abierto)"""
+        if subprocess.run(['pgrep', '-x', 'deadbeef'], capture_output=True).returncode != 0:
+            return False
         try:
-            result_artist = subprocess.run(['deadbeef', '--nowplaying', '%a'],
-                                           capture_output=True, text=True, timeout=2)
-            result_album  = subprocess.run(['deadbeef', '--nowplaying', '%b'],
-                                           capture_output=True, text=True, timeout=2)
-            result_title  = subprocess.run(['deadbeef', '--nowplaying', '%t'],
-                                           capture_output=True, text=True, timeout=2)
-            result_path   = subprocess.run(['deadbeef', '--nowplaying-tf', '%path%'],
-                                           capture_output=True, text=True, timeout=2)
+            def nowplaying(opt, fmt):
+                return subprocess.run(['deadbeef', opt, fmt], capture_output=True,
+                                      text=True, timeout=2).stdout.strip()
 
-            if result_artist.returncode != 0 or result_album.returncode != 0:
-                return False
-
-            self.artist = result_artist.stdout.strip()
-            self.album  = result_album.stdout.strip()
-            self.title  = result_title.stdout.strip()
-
-            track_path = result_path.stdout.strip()
+            self.artist = nowplaying('--nowplaying', '%a')
+            self.album = nowplaying('--nowplaying', '%b')
+            self.title = nowplaying('--nowplaying', '%t')
+            track_path = nowplaying('--nowplaying-tf', '%path%')
             if track_path:
                 self.path_album = str(Path(track_path).parent)
 
@@ -117,108 +141,75 @@ class OdesliManager:
                     or 'nothing' in self.album.lower():
                 return False
 
-            print(f"[DeaDBeeF] Artista: {self.artist}")
-            print(f"[DeaDBeeF] Álbum:   {self.album}")
-            print(f"[DeaDBeeF] Título:  {self.title}")
-            print(f"[DeaDBeeF] Ruta:    {self.path_album}")
+            print(f"[DeaDBeeF] {self.artist} - {self.album} - {self.title} ({self.path_album})")
             return True
 
-        except (subprocess.TimeoutExpired, FileNotFoundError, Exception) as e:
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
             print(f"DeaDBeeF no disponible: {e}", file=sys.stderr)
             return False
 
-    def _get_airsonic_info(self):
-        """Obtiene información del track actual desde Airsonic-Advanced"""
-        if not self.airsonic_url or not self.airsonic_user or not self.airsonic_password:
-            print("Configuración de Airsonic incompleta", file=sys.stderr)
+    def _subsonic_params(self):
+        salt = secrets.token_hex(8)
+        return {
+            'u': self.navidrome_user,
+            't': hashlib.md5((self.navidrome_password + salt).encode()).hexdigest(),
+            's': salt,
+            'v': '1.15.0',
+            'c': 'odesli-script',
+            'f': 'json',
+        }
+
+    def _get_navidrome_info(self):
+        """Lo que suena en Navidrome desde cualquier cliente; lo que suena antes que lo pausado"""
+        if not self.navidrome_url or not self.navidrome_user or not self.navidrome_password:
+            print("Navidrome sin configurar en .env", file=sys.stderr)
             return False
-
         try:
-            params = {
-                'u': self.airsonic_user,
-                'v': '1.15.0',
-                'c': self.airsonic_client,
-                'f': 'json'
-            }
-
-            if self.airsonic_use_plain:
-                print("[Airsonic] Usando autenticación con password en texto plano")
-                params['p'] = self.airsonic_password
-            else:
-                print("[Airsonic] Usando autenticación con token+salt")
-                salt = self._generate_salt()
-                token = hashlib.md5((self.airsonic_password + salt).encode()).hexdigest()
-                params['t'] = token
-                params['s'] = salt
-
-            url = f"{self.airsonic_url}/rest/getNowPlaying.view"
-            print(f"[Airsonic] Conectando a: {url}")
-
-            response = requests.get(url, params=params, timeout=5)
-
-            if response.status_code != 200:
-                print(f"Error en petición a Airsonic: HTTP {response.status_code}", file=sys.stderr)
+            resp = requests.get(f"{self.navidrome_url}/rest/getNowPlaying.view",
+                                params=self._subsonic_params(), timeout=5)
+            sr = resp.json().get('subsonic-response', {})
+            if sr.get('status') != 'ok':
+                err = sr.get('error', {})
+                print(f"[Navidrome] Error [{err.get('code')}] {err.get('message')}", file=sys.stderr)
                 return False
 
-            data = response.json()
-
-            if 'subsonic-response' not in data:
-                print("Respuesta de Airsonic inválida", file=sys.stderr)
+            entries = sr.get('nowPlaying', {}).get('entry', [])
+            if isinstance(entries, dict):
+                entries = [entries]
+            entries = [e for e in entries
+                       if e.get('state', 'playing') != 'stopped' and e.get('artist') and e.get('album')]
+            if not entries:
+                print("[Navidrome] No suena nada")
                 return False
+            entries.sort(key=lambda e: (e.get('state') == 'paused', e.get('minutesAgo', 0)))
+            track = entries[0]
 
-            subsonic_response = data['subsonic-response']
-
-            if subsonic_response.get('status') != 'ok':
-                error = subsonic_response.get('error', {})
-                error_code    = error.get('code', 'unknown')
-                error_message = error.get('message', 'Unknown error')
-                print(f"Error de Airsonic: [{error_code}] {error_message}", file=sys.stderr)
-
-                if error_code in (40, '40'):
-                    print("\n⚠️  ERROR DE AUTENTICACIÓN ⚠️", file=sys.stderr)
-                    print("Posibles soluciones:", file=sys.stderr)
-                    print("1. Verifica usuario y contraseña en .env", file=sys.stderr)
-                    print("2. En Airsonic-Advanced: Settings > Users > [tu usuario]", file=sys.stderr)
-                    print("3. Cambia 'Credential encryption' a 'AES'", file=sys.stderr)
-                return False
-
-            now_playing = subsonic_response.get('nowPlaying', {}).get('entry', [])
-
-            if not now_playing:
-                print("No hay nada reproduciéndose en Airsonic", file=sys.stderr)
-                return False
-
-            track = now_playing[0] if isinstance(now_playing, list) else now_playing
-
-            self.artist = track.get('artist', '')
-            self.album  = track.get('album', '')
-            self.title  = track.get('title', '')
-
-            if not self.artist or not self.album:
-                print("Información incompleta de Airsonic", file=sys.stderr)
-                return False
-
-            print(f"[Airsonic] Artista: {self.artist}")
-            print(f"[Airsonic] Álbum:   {self.album}")
-            print(f"[Airsonic] Título:  {self.title}")
+            self.artist = track['artist']
+            self.album = track['album']
+            self.title = track.get('title', '')
             self.path_album = ""
+            print(f"[Navidrome {track.get('playerName', '')}] {self.artist} - {self.album} - {self.title}")
+
+            if track.get('coverArt'):
+                self.cover_path = self._download_navidrome_cover(track['coverArt'])
             return True
 
-        except requests.exceptions.Timeout:
-            print(f"Timeout conectando a Airsonic ({self.airsonic_url})", file=sys.stderr)
-            return False
-        except requests.exceptions.ConnectionError:
-            print(f"Error de conexión a Airsonic ({self.airsonic_url})", file=sys.stderr)
-            return False
-        except Exception as e:
-            print(f"Error obteniendo info de Airsonic: {e}", file=sys.stderr)
-            import traceback
-            traceback.print_exc()
+        except (requests.exceptions.RequestException, ValueError) as e:
+            print(f"[Navidrome] No disponible ({self.navidrome_url}): {e}", file=sys.stderr)
             return False
 
-    def _generate_salt(self):
-        """Genera un salt aleatorio para autenticación Subsonic"""
-        return secrets.token_hex(8)
+    def _download_navidrome_cover(self, cover_id):
+        """Descarga la carátula para la notificación"""
+        try:
+            params = self._subsonic_params() | {'id': cover_id, 'size': 300}
+            resp = requests.get(f"{self.navidrome_url}/rest/getCoverArt.view", params=params, timeout=5)
+            if resp.status_code != 200 or not resp.headers.get('Content-Type', '').startswith('image/'):
+                return None
+            path = Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'odesli_cover.img'
+            path.write_bytes(resp.content)
+            return str(path)
+        except requests.exceptions.RequestException:
+            return None
 
     # ──────────────────────────────────────────────
     #  FORMATEO DE TÉRMINOS
@@ -447,26 +438,19 @@ class OdesliManager:
     # ──────────────────────────────────────────────
 
     def find_cover_image(self):
-        """Busca la imagen de portada en el directorio del álbum"""
-        if self.source == "airsonic" or not self.path_album:
-            print("No hay ruta local de álbum (fuente: Airsonic)")
+        """Carátula: la que dio el reproductor/Navidrome o cover.*/folder.* en la carpeta del álbum"""
+        if self.cover_path and Path(self.cover_path).is_file():
+            return self.cover_path
+        if not self.path_album:
             return None
 
-        try:
-            album_path = Path(self.path_album)
-
-            for pattern in ("cover.*", "folder.*"):
-                for f in album_path.glob(pattern):
-                    if f.suffix.lower() in ('.png', '.jpg', '.jpeg'):
-                        print(f"Portada encontrada: {f}")
-                        return str(f)
-
-            print("No se encontró imagen de portada")
-            return None
-
-        except Exception as e:
-            print(f"Error buscando portada: {e}", file=sys.stderr)
-            return None
+        album_path = Path(self.path_album)
+        for pattern in ("cover.*", "folder.*"):
+            for f in album_path.glob(pattern):
+                if f.suffix.lower() in ('.png', '.jpg', '.jpeg'):
+                    print(f"Portada encontrada: {f}")
+                    return str(f)
+        return None
 
     def copy_to_clipboard(self, odesli_url):
         """Copia el contenido al portapapeles usando CopyQ"""
@@ -488,7 +472,7 @@ class OdesliManager:
             if cover_path:
                 cmd.extend(["-i", cover_path])
 
-            source_emoji = "🎵" if self.source == "deadbeef" else "☁️"
+            source_emoji = "☁️" if self.source == "navidrome" else "🎵"
             title   = f"<b>{source_emoji} {self.artist} - {self.album}</b>"
             message = f"{title} \n {odesli_url}"
             cmd.append(message)
@@ -520,7 +504,7 @@ class OdesliManager:
         """Ejecuta el proceso completo"""
         print("=== Iniciando proceso de obtención de enlace Odesli ===")
 
-        # 1. Obtener información del track (DeaDBeeF o Airsonic)
+        # 1. Obtener información del track (MPRIS, Navidrome o DeaDBeeF)
         if not self.get_current_track_info():
             return False
 
@@ -543,7 +527,7 @@ class OdesliManager:
             self.notify_error("Error Odesli", "No se pudo obtener la URL de Odesli")
             return False
 
-        # 5. Buscar portada (solo DeaDBeeF)
+        # 5. Buscar portada
         cover_path = self.find_cover_image()
 
         # 6. Copiar al portapapeles
