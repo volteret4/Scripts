@@ -1,4 +1,4 @@
-"""Buscar otra copia de una canción: Orpheus, Nicotine+ (plugin «busqueda_externa») y el
+"""Buscar otra copia de una canción: Orpheus, Soulseek (slskd en pepecono) y el
 enlace de Spotify para spotyloader sin la API de Spotify (Deezer busca la canción, gratis
 y sin clave, y Odesli da su enlace de Spotify; Odesli necesita ODESLI_API_KEY).
 
@@ -15,8 +15,8 @@ import urllib.parse
 
 import requests
 
-# El plugin de Nicotine+ lee este fichero (un término por línea) y lanza la búsqueda
-NICOTINE_FICHERO = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "nicotine_busqueda")
+# Búsqueda en Soulseek: slskd en pepecono (antes Nicotine+ con el plugin «busqueda_externa»)
+SLSKD_BUSCAR = os.path.expanduser("~/Scripts/utilities/open_search_links/music_player/slskd_buscar.sh")
 ODESLI_API = "https://api.song.link/v1-alpha.1/links"
 CACHE = os.path.expanduser("~/.cache/mover_mix/spotify.sqlite")
 # Dónde puede estar ODESLI_API_KEY si no está en el entorno
@@ -128,11 +128,10 @@ def buscar_orpheus(artist, title):
 
 
 def buscar_nicotine(artist, title):
-    """Deja la búsqueda al plugin y abre (o trae) Nicotine+: la lanza en cuanto hay sesión."""
-    with open(NICOTINE_FICHERO, 'a', encoding='utf-8') as fh:
-        fh.write(texto(artist, title) + "\n")
-    if subprocess.run(['pgrep', '-x', 'nicotine'], capture_output=True).returncode != 0:
-        subprocess.Popen(['nicotine'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    """Lanza la búsqueda en slskd y abre su web en los resultados (sin esperar).
+    Conserva el nombre de cuando era Nicotine+ para no tocar a quien la llama."""
+    subprocess.Popen([SLSKD_BUSCAR, texto(artist, title)], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def portapapeles(t):

@@ -176,7 +176,7 @@ class PanelCalidad(QWidget):
         a, t = track_info.get('artist', ''), track_info.get('title', '')
         for texto, fn, tip in (
                 ("Orpheus", lambda b: eb.buscar_orpheus(a, t), "Abre la búsqueda de Orpheus (artista + fichero)"),
-                ("Nicotine+", self._nicotine, "Lanza la búsqueda en Nicotine+ (plugin «Búsqueda externa»)"),
+                ("Soulseek", self._nicotine, "Lanza la búsqueda en slskd (pepecono) y abre su web"),
                 ("spotyloader", self._spotyloader,
                  "Copia el enlace de Spotify de la canción (Deezer + Odesli) y abre spotyloader: solo pegar")):
             b = QPushButton(texto)

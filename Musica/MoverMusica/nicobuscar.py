@@ -6,7 +6,6 @@ charts_sellos, _creditos, _orpheus y _artistas): busca el disco en Nicotine+ con
 Se registra como manejador con nicobuscar.desktop (x-scheme-handler/nicobuscar)."""
 import os
 import re
-import subprocess
 import sys
 import urllib.parse
 
@@ -27,9 +26,7 @@ def main():
     artist, album = limpiar(q.get('artist', [''])[0]), limpiar(q.get('album', [''])[0])
     if not (artist or album):
         sys.exit('Enlace sin artista ni disco')
-    buscar_nicotine(artist, album)
-    subprocess.run(['notify-send', '-a', 'Nicotine+', '-i', 'nicotine', 'Buscando en Soulseek',
-                    f'{artist} {album}'.strip()], check=False)
+    buscar_nicotine(artist, album)  # slskd_buscar.sh ya avisa con notify-send
 
 
 if __name__ == '__main__':

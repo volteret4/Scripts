@@ -63,14 +63,9 @@ abrir_url() {
     disown
 }
 
-# Busca el texto en Nicotine+ (necesita el plugin "Búsqueda externa" activado).
-# Quita la puntuación: en Soulseek "-palabra" excluye resultados.
+# Busca el texto en Soulseek. Antes abría Nicotine+ con el plugin "Búsqueda externa";
+# ahora lo lanza en slskd (pepecono) y abre la web en los resultados. Se mantiene el
+# nombre para no tocar a quien la llama (busqueda_en.sh, nicotine_metadata.sh).
 buscar_nicotine() {
-    local termino
-    termino="$(echo "$1" | sed 's/[][(){}"'"'"'.,:;!?&/_+*-]/ /g; s/  */ /g; s/^ //; s/ $//')"
-    [[ -z "$termino" ]] && return 1
-    echo "$termino" >> "${XDG_RUNTIME_DIR:-/tmp}/nicotine_busqueda"
-    # Si ya está abierto, la segunda instancia solo trae la ventana al frente
-    nicotine > /dev/null 2>&1 &
-    disown
+    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/slskd_buscar.sh" "$1"
 }
