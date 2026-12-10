@@ -9,6 +9,12 @@ set -uo pipefail
 "$HOME/Scripts/kopia/despertar_juegos.sh"
 [ $? -eq 0 ] || { echo "Aborto: la máquina de juegos no responde, no se puede snapshotear"; exit 1; }
 
+# Los juegos van primero: si se está jugando, la copia espera a que se cierre el juego (vigia.py de
+# proxmox_migration; además congela el servidor kopia). Si no contesta, se sigue sin esperar.
+while ssh -o BatchMode=yes -o ConnectTimeout=10 pepecono "ssh -o BatchMode=yes -o ConnectTimeout=10 juegos /usr/local/bin/vigia.py --jugando" >/dev/null 2>&1; do
+    sleep 120
+done
+
 # La máquina responde por SSH antes de que Docker levante el contenedor de kopia: se espera al servidor.
 KOPIA_REPO_HOST="192.168.1.222"
 KOPIA_REPO_PORT=51515
