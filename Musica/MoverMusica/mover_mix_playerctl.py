@@ -762,8 +762,14 @@ class MusicMover:
                     ).stdout.strip()
 
                     if title and artist:
-                        # Sin descarga: pepecono (mover_mix) la busca en Navidrome por artista/título
+                        # Sin descarga: pepecono (mover_mix) la busca en Navidrome por su id
+                        # (va en mpris:trackid) o, si no, por artista/título
+                        trackid = subprocess.run(
+                            ['playerctl', '-p', supersonic_player, 'metadata', 'mpris:trackid'],
+                            capture_output=True, text=True
+                        ).stdout.strip()
                         return {
+                            'navidrome_id': supersonic_song_id(trackid),
                             'path': '',
                             'filename': f"{artist} - {title}",
                             'song_name': f"{artist} - {title}",
@@ -3177,6 +3183,19 @@ def mover_api(method, path, **kw):
     return r.json()
 
 
+def supersonic_song_id(trackid):
+    """Id de Navidrome dentro del mpris:trackid de Supersonic
+    ('/Supersonic/Track/<id en base32, con «0» de relleno>'), o None."""
+    enc = (trackid or '').strip("'\"").rsplit('/', 1)[-1]
+    if not enc:
+        return None
+    try:
+        import base64
+        return base64.b32decode(enc.rstrip('0') + '=' * (-len(enc.rstrip('0')) % 8)).decode() or None
+    except Exception:
+        return None
+
+
 # Respuestas de pepecono cuando la ruta no existe allí (la canción está solo en este PC)
 NO_EN_PEPECONO = ("Ruta fuera de la biblioteca", "No encuentro el archivo")
 IMG_EXTS = ('.jpg', '.jpeg', '.png', '.webp')
@@ -3351,17 +3370,29 @@ def main():
         track_info = mover.get_current_track_info()
 
         # Qué canción: ruta local (vale tal cual en pepecono) o, si es un stream, artista/título
+        tags_ref = {'artist': track_info.get('artist', ''), 'title': track_info.get('title', ''),
+                    'album': track_info.get('album', '')}
         if track_info.get('path') and not track_info.get('is_stream'):
             ref = {'path': track_info['path']}
+        elif track_info.get('navidrome_id'):
+            ref = {'id': track_info['navidrome_id']}
         else:
-            ref = {'artist': track_info.get('artist', ''), 'title': track_info.get('title', ''),
-                   'album': track_info.get('album', '')}
+            ref = tags_ref
         params = dict(ref)
         if track_info.get('length'):
             params['length'] = track_info['length']
 
         try:
-            a = mover_api('GET', '/api/analyze', params=params)
+            try:
+                a = mover_api('GET', '/api/analyze', params=params)
+            except Exception as e:
+                if 'id' not in ref:
+                    raise
+                # Id de Supersonic que Navidrome no reconoce: probar por artista/título
+                print(f"Por id no ({e}); se busca por artista/título")
+                ref = tags_ref
+                params = {**tags_ref, **({'length': params['length']} if 'length' in params else {})}
+                a = mover_api('GET', '/api/analyze', params=params)
         except Exception as e:
             # Solo está en los discos de este PC: se sube para esta copia
             local = ref.get('path')
