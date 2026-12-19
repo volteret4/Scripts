@@ -1687,8 +1687,7 @@ class FolderSelectionDialog(QDialog):
         """Crear UI programáticamente si no existe el archivo .ui"""
         self.setWindowTitle("Mover música - Tokyo Night")
         self.setModal(True)
-        self.setMinimumWidth(1300)
-        self.setMinimumHeight(800)
+        # Tamaño: proporción de la pantalla al abrirse (_fit_to_screen), no una medida fija
 
         # Crear layout principal
         main_layout = QVBoxLayout()
@@ -1761,8 +1760,8 @@ class FolderSelectionDialog(QDialog):
         # ScrollArea para carpetas
         self.foldersScrollArea = QScrollArea()
         self.foldersScrollArea.setWidgetResizable(True)
-        self.foldersScrollArea.setMinimumHeight(420)
-        self.foldersScrollArea.setMaximumHeight(9950)
+        # Todo el espacio que sobre; si no caben las carpetas, se desplaza (nunca se recorta)
+        self.foldersScrollArea.setMinimumHeight(130)
 
         self.foldersScrollAreaWidgetContents = QWidget()
         self.foldersGridLayout = QGridLayout(self.foldersScrollAreaWidgetContents)
@@ -1869,11 +1868,25 @@ class FolderSelectionDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if not getattr(self, '_sized', False):
+            self._sized = True
+            self._fit_to_screen()
         self._fit_cover()
         # El atajo (Alt+º) comparte Alt con deadbeef, que al soltar Alt abre su
         # menú y se queda el foco: durante los primeros 2 s se recupera si se pierde
         self._focus_checks = 10
         self._keep_focus()
+
+    def _fit_to_screen(self):
+        """92 % del alto y 90 % del ancho (hasta 1500 px) de la pantalla donde está el ratón, centrado."""
+        from PyQt6.QtGui import QCursor
+        screen = QApplication.screenAt(QCursor.pos()) or self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        g = screen.availableGeometry()
+        w, h = min(1500, int(g.width() * 0.9)), int(g.height() * 0.92)
+        self.resize(w, h)
+        self.move(g.x() + (g.width() - w) // 2, g.y() + (g.height() - h) // 2)
 
     def _keep_focus(self):
         if not self.isVisible() or self._focus_checks <= 0:
@@ -2298,7 +2311,7 @@ class FolderSelectionDialog(QDialog):
         if self.current_level == 'sub':
             back_btn = QPushButton("<- Volver (Backspace)")
             back_btn.clicked.connect(self.go_back_to_top)
-            back_btn.setMinimumHeight(50)
+            back_btn.setMinimumHeight(44)
             back_btn.setMinimumWidth(140)
             self.foldersGridLayout.addWidget(back_btn, row, col)
             col += 1
@@ -2319,7 +2332,7 @@ class FolderSelectionDialog(QDialog):
                 btn.setToolTip(f"{n} canción{'es' if n != 1 else ''} del {'artista' if kind == 'artist' else 'sello'} aquí")
             btn.setStyleSheet(self.suggestion_style(item))
             btn.clicked.connect(lambda checked, f=item: self.activate_item(f))
-            btn.setMinimumHeight(50)
+            btn.setMinimumHeight(44)
             btn.setMinimumWidth(130)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
