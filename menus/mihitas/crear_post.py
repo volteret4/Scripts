@@ -323,7 +323,7 @@ class BlogConfig:
         'needs_category': False
     }
 
-    OBSIDIAN_IMG_DIR = "/mnt/windows/FTP/wiki/Obsidian/Dibujos/img/"
+    OBSIDIAN_IMG_DIR = "/mnt/windows/FTP/wiki/90 Sistema/Dibujos/img/"
 
 
 class CategoryManager:
@@ -1075,7 +1075,7 @@ class PostCreator(QMainWindow):
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             "Seleccionar archivo Markdown",
-            "/mnt/windows/FTP/wiki/Obsidian/",
+            "/mnt/windows/FTP/wiki/",
             "Archivos Markdown (*.md);;Todos los archivos (*)"
         )
 

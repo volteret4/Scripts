@@ -26,38 +26,38 @@ DISCOS = "d1573ec1-e837-6918-1dfe-bc0b6c04681d"  # CHANGE!!!
 TAREAS = "7c44de6e-69ac-8496-f46d-d6753c9eab1f"  # CHANGE!!!
 MUSICA = "e2e4e951-3599-8f21-de6c-105ec980b1ec"  # CHANGE!!!
 
-TODO_DIR = Path("/mnt/windows/FTP/wiki/Obsidian/Important/todotxt/todo")  # CHANGE!!!
-TODO_DIR_ROOT = Path("/mnt/windows/FTP/wiki/Obsidian/Important/todotxt/")
-TASKS_FILE = Path("/mnt/windows/FTP/wiki/Obsidian/Important/Tareas.md")  # NUEVA RUTA PARA TAREAS
+TODO_DIR = Path("/mnt/windows/FTP/wiki/50 Tareas/todotxt/todo")  # CHANGE!!!
+TODO_DIR_ROOT = Path("/mnt/windows/FTP/wiki/50 Tareas/todotxt/")
+TASKS_FILE = Path("/mnt/windows/FTP/wiki/50 Tareas/Tareas.md")  # NUEVA RUTA PARA TAREAS
 
 # Lista de archivos markdown con títulos
 MARKDOWN_FILES = [
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Proyectos Interesantes/Indice Proyectos.md",
+        "path": "/mnt/windows/FTP/wiki/20 Proyectos/Proyectos Interesantes/Indice Proyectos.md",
         "title": "indice"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Wiki/Scripts_Pollo/Conciertos bot de telegram.md",
+        "path": "/mnt/windows/FTP/wiki/30 Wiki/Scripts_Pollo/Conciertos bot de telegram.md",
         "title": "telegram_bots"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/snipets y scripts/music-fuzzy/mfuzz.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/snipets y scripts/music-fuzzy/mfuzz.md",
         "title": "m_fuzzy"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/snipets y scripts/music-fuzzy/creacion base de datos/Base de datos.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/snipets y scripts/music-fuzzy/creacion base de datos/Base de datos.md",
         "title": "create_db"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/snipets y scripts/music-fuzzy/web_docker/Web.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/snipets y scripts/music-fuzzy/web_docker/Web.md",
         "title": "web_mfuzzy"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/Mihitas/Notas.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/Mihitas/Notas.md",
         "title": "Notas"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/Tumtumpa/Blog Tumtumpá.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/Tumtumpa/Blog Tumtumpá.md",
         "title": "tumtumpa"
     }
 ]
@@ -383,7 +383,7 @@ class FileListDialog(ThemedDialog):
             file_dialog = QFileDialog()
             file_dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
             file_dialog.setNameFilter("Markdown (*.md)")
-            file_dialog.setDirectory("/mnt/windows/FTP/wiki/Obsidian/")
+            file_dialog.setDirectory("/mnt/windows/FTP/wiki/")
 
             # Aplicar estilo al diálogo de archivos
             file_dialog.setStyleSheet(f"""

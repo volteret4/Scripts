@@ -135,7 +135,7 @@ def main():
     parser.add_argument('directorio', help='Directorio con archivos de recomendaciones')
     parser.add_argument('--interactivo', action='store_true', help='Modo interactivo para añadir tareas')
     parser.add_argument('--archivo-tareas', 
-                        default='/mnt/windows/FTP/wiki/Obsidian/Important/Tareas.md', 
+                        default='/mnt/windows/FTP/wiki/50 Tareas/Tareas.md', 
                         help='Ruta del archivo de tareas')
     
     args = parser.parse_args()

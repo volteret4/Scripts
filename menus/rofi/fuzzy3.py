@@ -16,8 +16,8 @@ HIGHLIGHT_TEXT_COLOR = "black"
 BUTTON_BG_COLOR = "#f8bd9a"
 
 # Directorios
-SEARCH_DIR = "/mnt/windows/FTP/wiki/Obsidian/"
-IMAGES_DIR = "/mnt/windows/FTP/wiki/Obsidian/Dibujos"
+SEARCH_DIR = "/mnt/windows/FTP/wiki/"
+IMAGES_DIR = "/mnt/windows/FTP/wiki/90 Sistema/Dibujos"
 
 # Funciones
 
@@ -131,8 +131,8 @@ HIGHLIGHT_TEXT_COLOR = "black"
 BUTTON_BG_COLOR = "#f8bd9a"
 
 # Directorios
-SEARCH_DIR = "/mnt/windows/FTP/wiki/Obsidian/"
-IMAGES_DIR = "/mnt/windows/FTP/wiki/Obsidian/Dibujos"
+SEARCH_DIR = "/mnt/windows/FTP/wiki/"
+IMAGES_DIR = "/mnt/windows/FTP/wiki/90 Sistema/Dibujos"
 
 # Funciones
 

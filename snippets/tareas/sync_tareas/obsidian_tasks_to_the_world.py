@@ -23,9 +23,9 @@ DISCOS = "d1573ec1-e837-6918-1dfe-bc0b6c04681d"  # CHANGE!!!
 TAREAS = "7c44de6e-69ac-8496-f46d-d6753c9eab1f"  # CHANGE!!!
 MUSICA = "e2e4e951-3599-8f21-de6c-105ec980b1ec"  # CHANGE!!!
 
-TODO_DIR = Path("/mnt/windows/FTP/wiki/Obsidian/Important/todotxt/todo")  # CHANGE!!!
-TODO_DIR_ROOT = Path("/mnt/windows/FTP/wiki/Obsidian/Important/todotxt/")
-TASKS_FILE = Path("/mnt/windows/FTP/wiki/Obsidian/Important/Tareas.md")  # NUEVA RUTA PARA TAREAS
+TODO_DIR = Path("/mnt/windows/FTP/wiki/50 Tareas/todotxt/todo")  # CHANGE!!!
+TODO_DIR_ROOT = Path("/mnt/windows/FTP/wiki/50 Tareas/todotxt/")
+TASKS_FILE = Path("/mnt/windows/FTP/wiki/50 Tareas/Tareas.md")  # NUEVA RUTA PARA TAREAS
 
 # Archivo de checkpoint - guarda la última fecha procesada
 CHECKPOINT_FILE = Path(f"{HOME}/Scripts/.content/logs/procesar_tareas_checkpoint.json")
@@ -45,15 +45,15 @@ logger = logging.getLogger(__name__)
 # Lista de archivos markdown con títulos - definir proyectos y sus archivos
 PROYECTOS = [
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/snipets y scripts/music-fuzzy/Aplicación música pollo.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/snipets y scripts/music-fuzzy/Aplicación música pollo.md",
         "title": "Aplicacion_musica_pollo"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/snipets y scripts/music-fuzzy/creacion base de datos/Creación de la base de datos.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/snipets y scripts/music-fuzzy/creacion base de datos/Creación de la base de datos.md",
         "title": "Creacion_de_la_base_de_datos"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/Tumtumpa/Recopilando Música.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/Tumtumpa/Recopilando Música.md",
         "title": "Recopilando_Música"
     }
 ]
@@ -61,7 +61,7 @@ PROYECTOS = [
 # Fuente de datos donde buscar nuevas tareas - adaptar según necesidades
 SOURCES = [
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Important/Tareas.md",
+        "path": "/mnt/windows/FTP/wiki/50 Tareas/Tareas.md",
         "default_project": "Aplicacion_musica_pollo"  # Proyecto por defecto si no se especifica
     }
 ]
@@ -338,7 +338,7 @@ def process_task(task_text, default_project=None, todo_file=None):
         if not proyecto_info and project:
             # Añadir a la lista de proyectos
             PROYECTOS.append({
-                "path": f"/mnt/windows/FTP/wiki/Obsidian/Projects/{project}.md",
+                "path": f"/mnt/windows/FTP/wiki/20 Proyectos/{project}.md",
                 "title": project
             })
             proyecto_info = PROYECTOS[-1]

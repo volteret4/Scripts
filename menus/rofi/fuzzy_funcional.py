@@ -19,17 +19,17 @@ import re
 import glob
 
 # Define el directorio donde están tus archivos Markdown
-SEARCH_DIR = "/mnt/windows/FTP/wiki/Obsidian/"
+SEARCH_DIR = "/mnt/windows/FTP/wiki/"
 
 # Lista de subcarpetas a ignorar
 EXCLUDE_DIRS = [
-    "/mnt/windows/FTP/wiki/Obsidian/Plantillas",
-    "/mnt/windows/FTP/wiki/Obsidian/.trash",
-    "/mnt/windows/FTP/wiki/Obsidian/Dibujos",
-    "/mnt/windows/FTP/wiki/Obsidian/.obsidian",
-    "/mnt/windows/FTP/wiki/Obsidian/.makemd",
-    "/mnt/windows/FTP/wiki/Obsidian/.space",
-    "/mnt/windows/FTP/wiki/Obsidian/logseq",
+    "/mnt/windows/FTP/wiki/90 Sistema/Plantillas",
+    "/mnt/windows/FTP/wiki/.trash",
+    "/mnt/windows/FTP/wiki/90 Sistema/Dibujos",
+    "/mnt/windows/FTP/wiki/.obsidian",
+    "/mnt/windows/FTP/wiki/99 Archivo/make.md/.makemd",
+    "/mnt/windows/FTP/wiki/99 Archivo/make.md/raiz.space",
+    "/mnt/windows/FTP/wiki/99 Archivo/logseq",
 ]
 
 def search_files(query):

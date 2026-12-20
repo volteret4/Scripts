@@ -15,7 +15,7 @@ BLOG_CONTENT_DIR_2="/mnt/NFS/blogs/mihitas/content/posts/"  # Corregido: posts e
 BLOG_STATIC_DIR_2="/mnt/NFS/blogs/mihitas/static/"
 
 # Variables comunes
-OBSIDIAN_IMG_DIR="/mnt/windows/FTP/wiki/Obsidian/Dibujos/img/"
+OBSIDIAN_IMG_DIR="/mnt/windows/FTP/wiki/90 Sistema/Dibujos/img/"
 
 # Colores para output
 RED='\033[0;31m'

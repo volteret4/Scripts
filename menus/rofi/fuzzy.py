@@ -9,18 +9,18 @@ from markdown import markdown
 from tkinterweb import HtmlFrame
 
 # Define el directorio donde están tus archivos Markdown
-SEARCH_DIR = "/mnt/windows/FTP/wiki/Obsidian/"
+SEARCH_DIR = "/mnt/windows/FTP/wiki/"
 
 # Define los paths que quieres mostrar al final con iconos
 SECONDARY_PATHS = [
-    "/mnt/windows/FTP/wiki/Obsidian/.space/",
-    "/mnt/windows/FTP/wiki/Obsidian/Templates/",
-    "/mnt/windows/FTP/wiki/Obsidian/Adjuntos/",
-    "/mnt/windows/FTP/wiki/Obsidian/calendars/",
-    "/mnt/windows/FTP/wiki/Obsidian/Dibujos/",
-    "/mnt/windows/FTP/wiki/Obsidian/journals/",
-    "/mnt/windows/FTP/wiki/Obsidian/Tags/",
-    "/mnt/windows/FTP/wiki/Obsidian/Spaces/Infinity"
+    "/mnt/windows/FTP/wiki/99 Archivo/make.md/raiz.space/",
+    "/mnt/windows/FTP/wiki/90 Sistema/Plantillas/",
+    "/mnt/windows/FTP/wiki/90 Sistema/Adjuntos/",
+    "/mnt/windows/FTP/wiki/99 Archivo/calendars/",
+    "/mnt/windows/FTP/wiki/90 Sistema/Dibujos/",
+    "/mnt/windows/FTP/wiki/40 Diario/",
+    "/mnt/windows/FTP/wiki/99 Archivo/make.md/Tags/",
+    "/mnt/windows/FTP/wiki/30 Wiki/Infinity"
     # Añade más paths aquí
 ]
 

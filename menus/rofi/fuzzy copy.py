@@ -18,7 +18,7 @@ import subprocess
 import tkinter.messagebox as messagebox
 
 # Define el directorio donde están tus archivos Markdown
-SEARCH_DIR = "/mnt/windows/FTP/wiki/Obsidian/"
+SEARCH_DIR = "/mnt/windows/FTP/wiki/"
 
 def search_files(query):
     """Realiza la búsqueda de archivos Markdown que coincidan con la consulta."""

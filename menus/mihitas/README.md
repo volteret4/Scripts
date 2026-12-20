@@ -53,7 +53,7 @@ pip install PyQt6 requests
     ├── content/posts/
     └── static/
 
-/mnt/windows/FTP/wiki/Obsidian/
+/mnt/windows/FTP/wiki/
 ├── (archivos .md)
 └── Dibujos/img/
     └── (imágenes)

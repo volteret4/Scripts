@@ -19,9 +19,9 @@ from pathlib import Path
 
 # Configuration
 HOME = os.environ.get('HOME')
-TODO_DIR = Path("/mnt/windows/FTP/wiki/Obsidian/Important/todotxt/todo")  # CHANGE if needed
-TODO_DIR_ROOT = Path("/mnt/windows/FTP/wiki/Obsidian/Important/todotxt/")
-TASKS_FILE = Path("/mnt/windows/FTP/wiki/Obsidian/Important/Tareas.md")
+TODO_DIR = Path("/mnt/windows/FTP/wiki/50 Tareas/todotxt/todo")  # CHANGE if needed
+TODO_DIR_ROOT = Path("/mnt/windows/FTP/wiki/50 Tareas/todotxt/")
+TASKS_FILE = Path("/mnt/windows/FTP/wiki/50 Tareas/Tareas.md")
 
 # Temp file for todoman output
 TEMP_TODOMAN_FILE = Path(f"{HOME}/Scripts/.content/logs/todoman_tasks_temp.txt")
@@ -44,15 +44,15 @@ logger = logging.getLogger(__name__)
 # List of markdown files with titles - define projects and their files
 PROYECTOS = [
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/snipets y scripts/music-fuzzy/Aplicación música pollo.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/snipets y scripts/music-fuzzy/Aplicación música pollo.md",
         "title": "Aplicacion_musica_pollo"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/snipets y scripts/music-fuzzy/creacion base de datos/Creación de la base de datos.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/snipets y scripts/music-fuzzy/creacion base de datos/Creación de la base de datos.md",
         "title": "Creacion_de_la_base_de_datos"
     },
     {
-        "path": "/mnt/windows/FTP/wiki/Obsidian/Spaces/Blogs/Tumtumpa/Recopilando Música.md",
+        "path": "/mnt/windows/FTP/wiki/35 Blogs/Tumtumpa/Recopilando Música.md",
         "title": "Recopilando_Música"
     }
 ]
@@ -465,7 +465,7 @@ def process_task(task_data, processed_tasks, existing_obsidian_tasks, use_task_s
                 break
         
         if not proyecto_info:
-            proyecto_path = f"/mnt/windows/FTP/wiki/Obsidian/Projects/{project}.md"
+            proyecto_path = f"/mnt/windows/FTP/wiki/20 Proyectos/{project}.md"
             PROYECTOS.append({
                 "path": proyecto_path,
                 "title": project
