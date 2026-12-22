@@ -6,6 +6,15 @@ mandándolo por ssh a cada máquina. Copia en arcolinux: ~/Scripts/kopia/estado_
 import json, os, socket, time
 
 
+def seguridad():
+    """Recuentos de sec-pollo (~/gits/pollo/sec_pollo), si está instalado; si no, None."""
+    try:
+        with open('/var/lib/sec_pollo/estado.json') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def main():
     carga = open('/proc/loadavg').read().split()
     mem = {}
@@ -40,6 +49,7 @@ def main():
         'mem_total': mem.get('MemTotal', 0),
         'mem_libre': mem.get('MemAvailable', 0),
         'montajes': montajes,
+        'seguridad': seguridad(),
     }))
 
 
