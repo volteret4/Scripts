@@ -25,6 +25,9 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
             echo
         done
         ;;
+    estado)   # carga, uptime y espacio en JSON para la web de discos de pepecono (solo lectura)
+        exec /usr/bin/python3 "$HOME/Scripts/kopia/estado_maquina.py"
+        ;;
     log)
         mkdir -p "$STATUS_DIR"
         cat "$STATUS_DIR/Snapshot_arcolinux.log" 2>/dev/null
