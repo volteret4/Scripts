@@ -28,6 +28,9 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     estado)   # carga, uptime y espacio en JSON para la web de discos de pepecono (solo lectura)
         exec /usr/bin/python3 "$HOME/Scripts/kopia/estado_maquina.py"
         ;;
+    discos)   # reparto del espacio por categoría en JSON, para la misma web (solo lectura, tarda minutos)
+        exec nice -n 15 ionice -c3 /usr/bin/python3 "$HOME/Scripts/kopia/recolectar_discos.py" </dev/null
+        ;;
     log)
         mkdir -p "$STATUS_DIR"
         cat "$STATUS_DIR/Snapshot_arcolinux.log" 2>/dev/null
