@@ -39,6 +39,8 @@ SOURCES=(
     "/etc/fstab"
     "/etc/ssh/sshd_config"
 )
+# Personal.kdbx (sudo/SSH/GPG) solo vive en este PC: ver utilities/keepass_personal
+[ -d "$HOME/.local/share/keepassxc" ] && SOURCES+=("$HOME/.local/share/keepassxc")
 
 STATUS=0
 for src in "${SOURCES[@]}"; do
