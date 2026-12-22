@@ -1,0 +1,7 @@
+[Unit]
+Description=Copia mensual de Vaultwarden a KeePass (.kdbx)
+After=graphical-session.target network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/Scripts/utilities/vaultwarden_kdbx/copia_mensual.sh

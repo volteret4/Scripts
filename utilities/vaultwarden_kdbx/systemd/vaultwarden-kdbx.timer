@@ -1,0 +1,10 @@
+[Unit]
+Description=Comprueba a diario si falta la copia de Vaultwarden de este mes
+
+[Timer]
+OnCalendar=*-*-* 20:00
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
