@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pykeepass
 from pykeepass import PyKeePass
+from pykeepass.exceptions import CredentialsError
 
 ORIGEN = "/mnt/windows/FTP/keepassxc/Database.kdbx"
 DESTINO = str(Path.home() / ".local/share/keepassxc/Personal.kdbx")
@@ -116,7 +117,14 @@ def main():
     if destino.exists():
         sys.exit(f"{destino} ya existe; bórralo o usa --destino")
 
-    src = PyKeePass(a.origen, password=getpass.getpass(f"Contraseña de {a.origen}: "), keyfile=keyfile)
+    for intento in range(3):
+        try:
+            src = PyKeePass(a.origen, password=getpass.getpass(f"Contraseña de {a.origen}: "), keyfile=keyfile)
+            break
+        except CredentialsError:
+            print("  contraseña incorrecta (o el .keyx no es el de esa base)")
+    else:
+        sys.exit("Tres intentos fallidos; no se ha creado nada.")
     elegidas = elegir(src)
     if not elegidas:
         sys.exit("Ninguna entrada elegida.")
