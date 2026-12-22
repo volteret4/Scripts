@@ -17,7 +17,7 @@ No va por Syncthing. Las copias de seguridad de `~/.local/share/keepassxc` está
 
 ## sudo desde KeePassXC
 
-`sudo_askpass.sh` es el `SUDO_ASKPASS`: le pide a KeePassXC, con `git-credential-keepassxc` (el mismo canal que la extensión del navegador), la entrada cuya URL es `sudo://<hostname>` (aquí `sudo://arcolinux`). Si la base está bloqueada o cerrada, o no hay entrada, pregunta en el terminal como siempre. En zsh (`templates/zsh_aliases/arcolinux` de chezmoi) `sudo` pasa a ser `sudo -A` solo si `git-credential-keepassxc` está instalado.
+`sudo_askpass.sh` es el `SUDO_ASKPASS`: le pide a KeePassXC, con `git-credential-keepassxc` (el mismo canal que la extensión del navegador), la entrada cuya URL es `sudo://<hostname>` (aquí `sudo://arcolinux`). Si la base está bloqueada o cerrada, si no hay entrada o si estás en una sesión SSH, pregunta en el terminal como siempre. En zsh (`templates/zsh_aliases/arcolinux` de chezmoi) `sudo` pasa a ser `sudo -A` solo si `git-credential-keepassxc` está instalado.
 
 Puesta en marcha (una vez):
 
