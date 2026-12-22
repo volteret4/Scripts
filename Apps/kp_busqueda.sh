@@ -12,10 +12,14 @@ scr=$(awesome-client "return require('awful').screen.focused().index" | awk '{pr
 
 # Lanzar o traer al frente (keepassxc es instancia única: una 2ª llamada
 # muestra la ventana existente, incluso si está en la bandeja, y sale).
+# Con Personal.kdbx (sudo/SSH/GPG, solo en arcolinux: utilities/keepass_personal) se abre
+# o se pasa a su pestaña; sin ella, keepassxc a secas (abre las últimas bases).
+db="$HOME/.local/share/keepassxc/Personal.kdbx"
+args=(); [ -f "$db" ] && args=("$db")
 if pgrep -x keepassxc >/dev/null; then
-    keepassxc >/dev/null 2>&1
+    keepassxc "${args[@]}" >/dev/null 2>&1
 else
-    setsid -f keepassxc >/dev/null 2>&1
+    setsid -f keepassxc "${args[@]}" >/dev/null 2>&1
 fi
 
 # Esperar a que la ventana principal sea visible (máx ~10 s)
