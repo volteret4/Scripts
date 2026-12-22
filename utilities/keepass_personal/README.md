@@ -14,3 +14,15 @@
 Para que KeePassXC abra Personal.kdbx al arrancar, ábrela (Ctrl+O, con la contraseña y `Personal.keyx`) y cierra la pestaña de Database.kdbx. KeePassXC vuelve a abrir las bases que estaban abiertas al salir, así que no hay que cambiar nada del autostart, que viene de chezmoi y es el mismo en todas las máquinas.
 
 No va por Syncthing. Las copias de seguridad de `~/.local/share/keepassxc` están en `kopia/snapshot_arcolinux.sh`, si la carpeta existe, y en la ISO privada (`arco_pollo/archiso/privado.txt`).
+
+## sudo desde KeePassXC
+
+`sudo_askpass.sh` es el `SUDO_ASKPASS`: le pide a KeePassXC, con `git-credential-keepassxc` (el mismo canal que la extensión del navegador), la entrada cuya URL es `sudo://<hostname>` (aquí `sudo://arcolinux`). Si la base está bloqueada o cerrada, o no hay entrada, pregunta en el terminal como siempre. En zsh (`templates/zsh_aliases/arcolinux` de chezmoi) `sudo` pasa a ser `sudo -A` solo si `git-credential-keepassxc` está instalado.
+
+Puesta en marcha (una vez):
+
+1. `yay -S git-credential-keepassxc` (está en `arco_pollo/pkglist/50-aur.txt`).
+2. Con Personal.kdbx desbloqueada: `git-credential-keepassxc configure` y en KeePassXC ponerle nombre a la conexión.
+3. En la entrada de sudo, URL `sudo://arcolinux`.
+
+Cada vez KeePassXC pregunta si das acceso a la entrada. Si marcas "Recordar", deja de preguntar, pero entonces cualquier programa tuyo puede hacer sudo sin contraseña mientras la base esté desbloqueada.
