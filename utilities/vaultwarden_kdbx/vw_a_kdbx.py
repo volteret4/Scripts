@@ -85,6 +85,11 @@ def volcar(salida, keyfile, password):
     tmp = Path(salida).with_suffix(".tmp.kdbx")
     kp = create_database(str(tmp), password=password, keyfile=keyfile)
     kp.root_group.name = f"Vaultwarden {hoy}"
+    # Argon2 más caro que el de serie (64 MiB, 14 pasadas): la contraseña es una
+    # frase, así que cada intento de fuerza bruta debe costar. Abre en ~0,5 s en el
+    # PC y en unos segundos en el móvil.
+    kdf = kp.kdbx.header.value.dynamic_header.kdf_parameters.data.dict
+    kdf["M"].value, kdf["I"].value, kdf["P"].value = 256 * 1024 * 1024, 10, 4
     cache = {}
     total = adjuntos = 0
     sin_passkey = []
