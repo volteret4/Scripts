@@ -15,6 +15,7 @@ como usado pero no se ha podido leer (sin permisos: docker, /root...) sale como
 "No legible/metadatos".
 """
 import json, os, re, socket, stat, sys, time
+from urllib.parse import urlsplit
 
 VIDEO = {'.mkv', '.mp4', '.avi', '.m4v', '.mov', '.wmv', '.ts', '.m2ts', '.mpg', '.mpeg', '.webm', '.iso', '.vob', '.flv'}
 AUDIO = {'.flac', '.mp3', '.m4a', '.ogg', '.opus', '.wav', '.aiff', '.aif', '.ape', '.wv', '.dsf', '.dff', '.alac', '.aac', '.wma', '.mka', '.cue'}
@@ -31,8 +32,22 @@ R_JUEGO = re.compile(r'/steamapps/|/\.?steam/|/roms?/|/games/|/juegos/|/lutris/|
 R_MUSICA = re.compile(r'/musica/|/música/|/music/|/mixxx/|/moode/|/lidarr/|/soulseek/|/flac/', re.I)
 SISTEMA = ('/usr/', '/var/', '/opt/', '/boot/', '/etc/', '/lib', '/bin', '/sbin', '/snap/', '/srv/')
 
-EXCLUIR = {'/proc', '/sys', '/dev', '/run', '/tmp', '/var/tmp'}
 FS_OK = {'ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'vfat', 'exfat', 'ntfs', 'ntfs3', 'fuseblk', 'f2fs', 'zfs'}
+
+
+def clase_video(p):
+    if R_ENANOS.search(p):
+        return 'Enanos'
+    if R_DOCS.search(p):
+        return 'Documentales'
+    if R_SERIES.search(p):
+        return 'Series'
+    return 'Cine'
+
+
+# ficheros no multimedia dentro de carpetas de medios (subs, carátulas, nfo): manda la primera que case
+CARPETAS = ((R_ENANOS, 'Enanos'), (R_MUSICA, 'Música'), (R_CINE, 'Cine'),
+            (R_DOCS, 'Documentales'), (R_SERIES, 'Series'))
 
 
 def clasificar(ruta, ext):
@@ -42,25 +57,13 @@ def clasificar(ruta, ext):
     if ext in ROM or (R_JUEGO.search(p) and not ruta.startswith('/usr/')):
         return 'Juegos'
     if ext in VIDEO:
-        if R_ENANOS.search(p):
-            return 'Enanos'
-        if R_DOCS.search(p):
-            return 'Documentales'
-        if R_SERIES.search(p):
-            return 'Series'
-        return 'Cine'
+        return clase_video(p)
     if ext in AUDIO:
         return 'Música'
-    # ficheros no multimedia dentro de carpetas de medios (subs, carátulas, nfo)
-    if R_ENANOS.search(p):
-        return 'Enanos'
-    if R_MUSICA.search(p):
-        return 'Música'
-    if R_SERIES.search(p) or R_CINE.search(p) or R_DOCS.search(p):
-        return 'Cine' if R_CINE.search(p) else ('Documentales' if R_DOCS.search(p) else 'Series')
-    if ruta.startswith(SISTEMA):
-        return 'Sistema'
-    return 'Resto'
+    for patron, cat in CARPETAS:
+        if patron.search(p):
+            return cat
+    return 'Sistema' if ruta.startswith(SISTEMA) else 'Resto'
 
 
 def montajes():
@@ -131,58 +134,78 @@ def mayores(dirs, mnt, n=5):
     return sorted(res, key=lambda x: -x[1])[:n]
 
 
-def recorrer(mnt, dev_id, otros_mnt):
-    cats, repos, errores, inodos, otros = {}, {}, 0, set(), {}
-    pila = [(mnt, None)]
+def con_stat(d, errores):
+    """Entradas de una carpeta con su stat; lo que no se puede leer se apunta en errores."""
+    try:
+        entradas = list(os.scandir(d))
+    except OSError:
+        errores.append(d)
+        return []
+    res = []
+    for e in entradas:
+        try:
+            res.append((e, e.stat(follow_symlinks=False)))
+        except OSError:
+            errores.append(e.path)
+    return res
+
+
+def ficheros(mnt, dev_id, otros_mnt, errores):
+    """(carpeta, repo git o None, nombre, bytes) de cada fichero del montaje, sin cruzar a otros
+    sistemas de ficheros (así quedan fuera /proc, /sys, /dev…) ni repetir enlaces duros."""
+    inodos, pila = set(), [(mnt, None)]
     while pila:
         d, repo = pila.pop()
-        try:
-            it = list(os.scandir(d))
-        except OSError:
-            errores += 1
-            continue
-        if repo is None and any(e.name == '.git' for e in it):
+        entradas = con_stat(d, errores)
+        if repo is None and any(e.name == '.git' for e, _ in entradas):
             repo = d
-        for e in it:
-            try:
-                st = e.stat(follow_symlinks=False)
-            except OSError:
-                errores += 1
-                continue
-            if st.st_dev != dev_id:
+        for e, st in entradas:
+            if st.st_dev != dev_id or st.st_ino in inodos:
                 continue
             if stat.S_ISDIR(st.st_mode):
-                if e.path in EXCLUIR or e.path in otros_mnt:
-                    continue
-                pila.append((e.path, repo))
+                if e.path not in otros_mnt:
+                    pila.append((e.path, repo))
                 continue
             if st.st_nlink > 1:
-                if (st.st_ino) in inodos:
-                    continue
                 inodos.add(st.st_ino)
-            tam = st.st_blocks * 512
-            if d.startswith('/timeshift/'):
-                cat = 'Copias'
-            elif repo:
-                cat = 'Git'
-                repos[repo] = repos.get(repo, 0) + tam
-            else:
-                cat = clasificar(d, os.path.splitext(e.name)[1].lower())
-            cats[cat] = cats.get(cat, 0) + tam
-            if cat in ('Copias', 'Sistema', 'Resto'):
-                corta = '/'.join(d.split('/')[:9])
-                otros[corta] = otros.get(corta, 0) + tam
-    return cats, repos, errores, mayores(otros, mnt)
+            yield d, repo, e.name, st.st_blocks * 512
+
+
+def recorrer(mnt, dev_id, otros_mnt):
+    cats, repos, errores, otros = {}, {}, [], {}
+    for d, repo, nombre, tam in ficheros(mnt, dev_id, otros_mnt, errores):
+        if d.startswith('/timeshift/'):
+            cat = 'Copias'
+        elif repo:
+            cat = 'Git'
+            repos[repo] = repos.get(repo, 0) + tam
+        else:
+            cat = clasificar(d, os.path.splitext(nombre)[1].lower())
+        cats[cat] = cats.get(cat, 0) + tam
+        if cat in ('Copias', 'Sistema', 'Resto'):
+            corta = '/'.join(d.split('/')[:9])
+            otros[corta] = otros.get(corta, 0) + tam
+    return cats, repos, len(errores), mayores(otros, mnt)
+
+
+def sin_credenciales(url):
+    """Quita el usuario y el token de https://usuario:token@github.com/…"""
+    if '://' not in url:
+        return url
+    u = urlsplit(url)
+    return u._replace(netloc=u.netloc.rpartition('@')[2]).geturl()
 
 
 def remoto(repo):
     try:
         with open(repo + '/.git/config') as f:
-            m = re.search(r'url\s*=\s*(\S+)', f.read())
-            # sin usuario ni token (https://usuario:token@github.com/…)
-            return re.sub(r'(?<=://)[^/@]+@', '', m.group(1)) if m else ''
+            for linea in f:
+                clave, _, valor = linea.partition('=')
+                if clave.strip() == 'url':
+                    return sin_credenciales(valor.strip())
     except OSError:
-        return ''
+        pass
+    return ''
 
 
 def main():
