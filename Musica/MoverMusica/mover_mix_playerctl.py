@@ -3362,8 +3362,9 @@ def esperar_local(rel_path, timeout=90):
     return None
 
 
-def main():
-    """Copiar (o reclasificar dentro de Mix) la canción que suena.
+def main(track_info=None):
+    """Copiar (o reclasificar dentro de Mix) la canción que suena, o la que se pase en track_info
+    (enlaces movermix://anadir de la web awakenings, por sustituir_mix.py).
 
     La lógica corre en pepecono (servicio mover_mix, la misma que usa DSub en el móvil): aquí
     solo se detecta qué suena, se enseñan los diálogos y, cuando Syncthing trae el archivo,
@@ -3380,7 +3381,7 @@ def main():
         if not MOVER_MIX_TOKEN:
             raise Exception("Falta MOVER_MIX_TOKEN en el .env de MoverMusica")
         mover = MusicMover()
-        track_info = mover.get_current_track_info()
+        track_info = track_info or mover.get_current_track_info()
 
         # Qué canción: ruta local (vale tal cual en pepecono) o, si es un stream, artista/título
         tags_ref = {'artist': track_info.get('artist', ''), 'title': track_info.get('title', ''),

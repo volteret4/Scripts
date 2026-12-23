@@ -4,8 +4,12 @@ del informe de revisar_calidad_mix.py: pide confirmación y le pide a mover_mix 
 que cambie la canción de Mix por la copia nueva, en la misma carpeta y con el mismo
 comentario. Si pepecono no ve la copia (Soulseek de este PC, móvil…), la sube antes.
 
+También movermix://anadir?id=<id de Navidrome>&artist=…&title=…[&album=…&length=…] (web
+awakenings): abre mover_mix_playerctl.py con esa canción, sin que esté sonando.
+
 Se registra como manejador con movermix.desktop (x-scheme-handler/movermix)."""
 import os
+import re
 import subprocess
 import sys
 import time
@@ -49,11 +53,24 @@ def sustituir(mix_rel, path):
             mm.borrar_subida(upload)
 
 
+def anadir(q):
+    """Solo se acepta el id, nunca una ruta: el enlace puede venir de cualquier web."""
+    d = {k: q.get(k, [''])[0].strip() for k in ('id', 'artist', 'title', 'album', 'length')}
+    if not re.fullmatch(r'[\w-]{1,64}', d['id']) or not d['title']:
+        sys.exit("Enlace no válido: falta el id o el título")
+    nombre = f"{d['artist']} - {d['title']}"
+    mm.main({'navidrome_id': d['id'], 'path': '', 'is_stream': True, 'folder': 'navidrome',
+             'filename': nombre, 'song_name': nombre, 'artist': d['artist'], 'title': d['title'],
+             'album': d['album'], 'length': float(d['length']) if d['length'].isdigit() else None})
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     u = urllib.parse.urlsplit(sys.argv[1])
     q = urllib.parse.parse_qs(u.query)
+    if u.scheme == 'movermix' and u.netloc == 'anadir':
+        return anadir(q)
     if u.scheme != 'movermix' or u.netloc != 'sustituir' or not q.get('mix') or not q.get('path'):
         sys.exit(f"Enlace no válido: {sys.argv[1]}")
     mix_rel, path = q['mix'][0], q['path'][0]
