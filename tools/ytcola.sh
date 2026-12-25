@@ -5,6 +5,7 @@
 # Ficheros en $YTCOLA_DIR: .queue (pendientes), .queue.failed (fallidas),
 # .queue.log (salida de yt-dlp) y .queue.events (qué hace el worker y por qué termina).
 
+yo="$(realpath "$0")"   # antes del cd: $0 puede ser relativo
 dir="${YTCOLA_DIR:-/home/huan/Documentos/p/tt}"
 cd "$dir" || exit 1
 
@@ -13,7 +14,10 @@ log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$$" "$*" >> .queue.events; }
 if [ "$1" != "--worker" ]; then
     url="${1:-$(copyq clipboard 2>/dev/null)}"
     url="$(printf '%s' "$url" | head -n1 | tr -d '[:space:]')"
-    if [ -n "$url" ]; then
+    if [ -n "$url" ] && [[ ! "$url" =~ ^https?:// ]]; then
+        log "ignorado: no es una URL http(s)"   # sin el texto: podría ser una contraseña copiada
+        timeout 5 notify-send "ytcola" "Lo copiado no es una URL" </dev/null >/dev/null 2>&1
+    elif [ -n "$url" ]; then
         (
             flock 8
             if grep -qxF "$url" .queue 2>/dev/null; then
@@ -25,7 +29,7 @@ if [ "$1" != "--worker" ]; then
         ) 8>>.queue.lock
     fi
     # Worker totalmente desenganchado de CopyQ: sesión nueva, sin su stdin/stdout ni otros fds heredados
-    setsid -f "$0" --worker </dev/null >/dev/null 2>&1 9>&- 8>&-
+    setsid -f "$yo" --worker </dev/null >/dev/null 2>&1 9>&- 8>&-
     exit 0
 fi
 
@@ -59,8 +63,14 @@ while :; do
     u="$(pop)"
     [ -z "$u" ] && break
     log "descargando: $u"
-    yt-dlp -f best "$u" </dev/null >>.queue.log 2>&1
-    rc=$?
+    # Algunos fallos son pasajeros (la web pide a veces un reto que yt-dlp no resuelve): reintentar
+    for intento in 1 2 3; do
+        yt-dlp -f b "$u" </dev/null >>.queue.log 2>&1
+        rc=$?
+        [ "$rc" -eq 0 ] && break
+        log "intento $intento fallido (yt-dlp $rc): $u"
+        [ "$intento" -lt 3 ] && sleep "${YTCOLA_ESPERA:-15}"
+    done
     if [ "$rc" -eq 0 ]; then
         log "ok: $u"
         timeout 5 notify-send "Descargado" "$u" </dev/null >/dev/null 2>&1
