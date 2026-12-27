@@ -3,7 +3,7 @@
 Herramientas que usan varios proyectos. **Ningún proyecto debe ejecutar, importar ni montar nada de `~/Scripts`**:
 
 - Si una pieza la usa un solo proyecto, vive en ese proyecto.
-- Si la usan varios, el original está aquí y cada proyecto lleva su copia, apuntada en `copias.conf`.
+- Si la usan varios, el original está aquí (o en `utilities/`, si es parte de un menú) y cada proyecto lleva su copia, apuntada en `copias.conf`.
 
 Se edita siempre el original y luego se reparte:
 
