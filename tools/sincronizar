@@ -38,14 +38,15 @@ def repartir(aplicar):
     pendientes = 0
     for origen, destino in copias():
         corto = f"~/{destino.relative_to(HOME)}"
+        padre = destino.parent.parent if destino.parent.name == "tools" else destino.parent
+        if not padre.is_dir():
+            continue  # ese proyecto no está en esta máquina
         if destino.exists() and filecmp.cmp(origen, destino, shallow=False):
             continue
         if not aplicar:
             print(f"{'difiere' if destino.exists() else 'falta':8} {corto}")
         elif destino.exists() and con_cambios(destino):
             print(f"SALTADA  {corto}: tiene cambios sin commitear")
-        elif not destino.parent.parent.is_dir():
-            print(f"SALTADA  {corto}: no está el proyecto")
         else:
             destino.parent.mkdir(exist_ok=True)
             shutil.copy(origen, destino)
