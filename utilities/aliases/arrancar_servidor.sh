@@ -10,7 +10,7 @@
 set -uo pipefail
 
 PEPECONO="pepecono"
-REMOTE_SCRIPT="Scripts/servidor/arrancar_servidor.sh"
+REMOTE_SCRIPT="gits/pollo/pollo_media/juegos/pepecono/arrancar_servidor.sh"
 EXIT_NEEDS_CONFIRM=3
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=8)
 

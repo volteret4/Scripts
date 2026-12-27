@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""env-cifrar: pasa ficheros .env a .encrypted*.env (sops + age, formato dotenv).
+
+  env-cifrar estado [RAÍZ...]      inventario: qué .env en claro hay y si tienen
+                                   versión cifrada al día (por defecto ~/Scripts,
+                                   ~/contenedores, ~/gits/pollo, ~/hugo, ~)
+  env-cifrar cifrar FICHERO...     crea/actualiza la versión cifrada de cada uno
+                                   y comprueba que descifra igual (salvo líneas
+                                   en blanco, que sops descarta).
+                                   NO borra el original.
+  env-cifrar comprobar FICHERO...  solo dice si la versión cifrada está al día
+  env-cifrar refrescar RAÍZ...     recifra los que se han quedado viejos: solo si
+                                   ya hay cifrado, no está versionado en git y el
+                                   claro (no vacío) es más nuevo. Avisa de los
+                                   ignorados por git que no tienen cifrado. Lo
+                                   llama cada noche stage_untracked_pollo.sh.
+
+Nombres: .env -> .encrypted.env ; foo.env -> foo.encrypted.env ;
+         .env.pollo -> .encrypted.pollo.env
+Claves: si hay .sops.yaml subiendo desde el fichero, manda ese; si no, se usa
+~/.config/sops/sops.yaml (clave age de pepecono). La clave privada está en
+~/.config/sops/age/keys.txt (= ~/.config/age/keys.txt) y la respalda kopia
+(snapshot_pepecono.sh).
+"""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG_GLOBAL = HOME / ".config/sops/sops.yaml"
+RAICES = [HOME / "Scripts", HOME / "contenedores", HOME / "gits/pollo", HOME / "hugo"]
+# Copias, ejemplos y similares: no son secretos vivos.
+SALTAR = re.compile(
+    r"(\.bak|\.antes-|\.example|\.ejemplo|example\.env|/backups/|/\.cache/|/node_modules/|"
+    r"venv/|/archivo_copias_locales/|\.claude_backup|/\.acme\.sh/)"
+)
+
+
+def cifrado_de(p: Path) -> Path:
+    n = p.name
+    if n == ".env":
+        return p.with_name(".encrypted.env")
+    if n.startswith(".env."):
+        return p.with_name(f".encrypted.{n[5:]}.env")
+    if n.endswith(".env"):
+        return p.with_name(n[:-4] + ".encrypted.env")
+    raise SystemExit(f"no sé cómo nombrar la versión cifrada de {p}")
+
+
+def es_claro(p: Path) -> bool:
+    n = p.name
+    if "encrypted" in n or SALTAR.search(str(p)):
+        return False
+    return n == ".env" or n.endswith(".env") or n.startswith(".env.")
+
+
+def hay_sops_yaml(p: Path) -> bool:
+    return any((d / ".sops.yaml").exists() for d in p.resolve().parents)
+
+
+def sops(*args, cwd=None, entrada=None):
+    return subprocess.run(["sops", *args], cwd=cwd, input=entrada,
+                          capture_output=True)
+
+
+def igual(a: bytes | None, b: bytes) -> bool:
+    # sops quita las líneas en blanco y añade el salto final si falta: eso no
+    # cambia ninguna variable. Todo lo demás (comentarios, comillas, orden) sí
+    # tiene que salir igual.
+    def norm(x):
+        return [l for l in x.splitlines() if l.strip()]
+    return a is not None and norm(a) == norm(b)
+
+
+def descifrar(c: Path) -> bytes | None:
+    r = sops("-d", "--input-type", "dotenv", "--output-type", "dotenv", str(c))
+    return r.stdout if r.returncode == 0 else None
+
+
+def al_dia(p: Path) -> str:
+    c = cifrado_de(p)
+    if not c.exists():
+        return "SIN CIFRAR"
+    d = descifrar(c)
+    if d is None:
+        return "CIFRADO ILEGIBLE"
+    return "al día" if igual(d, p.read_bytes()) else "CIFRADO DESFASADO"
+
+
+def cifrar(p: Path) -> bool:
+    p = p.resolve()
+    c = cifrado_de(p)
+    if c.exists() and igual(descifrar(c), p.read_bytes()):
+        print(f"= {p} (ya al día)")
+        return True
+    args = ["-e", "--input-type", "dotenv", "--output-type", "dotenv"]
+    if not hay_sops_yaml(p):
+        args = ["--config", str(CONFIG_GLOBAL), *args]
+    # sops busca la regla con la ruta del fichero: ciframos desde su directorio.
+    r = sops(*args, "--filename-override", c.name, "/dev/stdin",
+             cwd=p.parent, entrada=p.read_bytes())
+    if r.returncode != 0:
+        print(f"✗ {p}: {r.stderr.decode(errors='replace').strip()}")
+        return False
+    tmp = c.with_name(c.name + ".nuevo")
+    old = os.umask(0o077)
+    try:
+        tmp.write_bytes(r.stdout)
+    finally:
+        os.umask(old)
+    if not igual(descifrar(tmp), p.read_bytes()):
+        tmp.unlink()
+        print(f"✗ {p}: al descifrar no sale igual (formato que sops no respeta); no se toca")
+        return False
+    tmp.replace(c)
+    print(f"✓ {p} -> {c.name}")
+    return True
+
+
+def git_info(p: Path) -> str:
+    r = subprocess.run(["git", "-C", str(p.parent), "rev-parse", "--show-toplevel"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return "sin git"
+    top = r.stdout.strip()
+    tr = subprocess.run(["git", "-C", top, "ls-files", "--error-unmatch", str(p)],
+                        capture_output=True).returncode == 0
+    if tr:
+        return "git: ¡EN CLARO Y VERSIONADO!"
+    c = cifrado_de(p)
+    if c.exists():
+        ct = subprocess.run(["git", "-C", top, "ls-files", "--error-unmatch", str(c)],
+                            capture_output=True).returncode == 0
+        return "git: cifrado versionado" if ct else "git: cifrado sin versionar"
+    return "git"
+
+
+def buscar(raices):
+    vistos = []
+    for raiz in raices:
+        raiz = Path(raiz)
+        if raiz.is_file():
+            vistos.append(raiz)
+            continue
+        prof = ["-maxdepth", "1"] if raiz.resolve() == HOME else []
+        out = subprocess.run(
+            ["find", str(raiz), *prof, "-xdev", "-type", "f", "(", "-name", ".env",
+             "-o", "-name", "*.env", "-o", "-name", ".env.*", ")"],
+            capture_output=True, text=True).stdout.splitlines()
+        vistos += [Path(x) for x in out]
+    return [p for p in sorted(set(vistos)) if es_claro(p)]
+
+
+def refrescar(raices) -> bool:
+    bien = True
+    for p in buscar(raices):
+        info = git_info(p)
+        c = cifrado_de(p)
+        if not c.exists():
+            if info == "git" and p.stat().st_size:
+                print(f"Aviso: {p} no tiene versión cifrada")
+            continue
+        if (info == "git: cifrado versionado" or "EN CLARO" in info
+                or not p.stat().st_size
+                or p.stat().st_mtime <= c.stat().st_mtime
+                or al_dia(p) == "al día"):
+            continue
+        bien = cifrar(p) and bien
+    return bien
+
+
+def estado(raices):
+    cuenta = {}
+    for p in buscar(raices):
+        e = al_dia(p)
+        cuenta[e] = cuenta.get(e, 0) + 1
+        print(f"{e:18} {git_info(p):28} {p}")
+    print("\n" + ", ".join(f"{k}: {v}" for k, v in sorted(cuenta.items())))
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    orden, resto = sys.argv[1], sys.argv[2:]
+    if orden == "estado":
+        estado(resto or [*RAICES, HOME])
+        return 0
+    if orden == "cifrar":
+        return 0 if all([cifrar(Path(f)) for f in resto]) else 1
+    if orden == "refrescar" and resto:
+        return 0 if refrescar(resto) else 1
+    if orden == "comprobar":
+        malos = 0
+        for f in resto:
+            e = al_dia(Path(f))
+            malos += e != "al día"
+            print(f"{e:18} {f}")
+        return 1 if malos else 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

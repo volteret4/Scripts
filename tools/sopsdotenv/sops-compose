@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# sops-compose: «docker compose» para proyectos cuyo .env solo existe cifrado.
+#
+#   sops-compose [-C DIR] up -d        (cualquier argumento de docker compose)
+#
+# Para cada .encrypted*.env del directorio cuyo .env en claro NO exista, lo
+# descifra en su sitio (permisos 600) solo mientras dura «docker compose …» y lo
+# borra al salir. compose lee env_file e interpolación al crear los contenedores,
+# así que después no hace falta el fichero (un «restart» no lo relee; un «up»
+# que recree contenedores sí: hazlo siempre con sops-compose).
+# Ojo: los valores siguen visibles en «docker inspect»; esto protege el disco y
+# las copias, no el propio Docker.
+set -euo pipefail
+
+if [ "${1:-}" = "-C" ]; then cd "$2"; shift 2; fi
+
+claro_de() {  # .encrypted.env -> .env ; .encrypted.X.env -> .env.X ; foo.encrypted.env -> foo.env
+    case "$1" in
+        .encrypted.env) echo .env ;;
+        .encrypted.*.env) local x="${1#.encrypted.}"; echo ".env.${x%.env}" ;;
+        *.encrypted.env) echo "${1%.encrypted.env}.env" ;;
+    esac
+}
+
+creados=()
+limpiar() { for f in "${creados[@]}"; do rm -f -- "$f"; done; }
+trap limpiar EXIT
+
+shopt -s nullglob dotglob
+for c in .encrypted*.env *.encrypted.env; do
+    p="$(claro_de "$c")"
+    [ -n "$p" ] && [ ! -e "$p" ] || continue
+    creados+=("$p")
+    (umask 077; sops -d --input-type dotenv --output-type dotenv "$c" > "$p")
+done
+
+docker compose "$@"

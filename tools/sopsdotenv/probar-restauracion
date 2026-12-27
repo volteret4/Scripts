@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Prueba que los .encrypted*.env se recuperan solo con lo que hay en kopia: saca la clave age y cada cifrado del último
+# snapshot (en RAM, /dev/shm) y los descifra. No escribe nada en disco. También mira que los .env aún en claro estén en kopia. Tarda ~1 min. Sale con 1 si alguno falla.
+set -uo pipefail
+umask 077
+export T=$(mktemp -d /dev/shm/rev-env.XXXXXX); trap 'rm -rf "$T"' EXIT
+kopia snapshot list --json --all >"$T/snaps" 2>/dev/null
+root() { python3 -c '
+import json,sys
+s=[x for x in json.load(open(sys.argv[1])) if x["source"]["path"]==sys.argv[2]]
+print(max(s,key=lambda x:x["startTime"])["rootEntry"]["obj"])' "$T/snaps" "$1"; }
+export -f root
+kopia show "$(root $HOME/.config/age)/keys.txt" >"$T/keys.txt" 2>/dev/null
+cmp "$T/keys.txt" ~/.config/age/keys.txt && echo "clave age de kopia = clave viva" || { echo "La clave age de kopia no es la viva"; exit 1; }
+una() { # objeto-raíz base relativo
+  local n="$T/$(echo "$3" | md5sum | cut -c1-12)"
+  if ! kopia show "$1/$3" >"$n" 2>/dev/null; then echo "NO EN KOPIA  $2/$3"; return; fi
+  if env -i PATH="$PATH" HOME="$T" SOPS_AGE_KEY_FILE="$T/keys.txt" sops -d --input-type dotenv --output-type dotenv "$n" >"$n.c" 2>/dev/null; then
+    [ -s "$n.c" ] || { echo "VACÍO        $2/$3"; return; }
+    if cmp -s "$n" "$2/$3"; then echo "ok"; else echo "ok (el vivo ha cambiado) $2/$3"; fi
+  else echo "NO DESCIFRA  $2/$3"; fi
+}
+export -f una
+for base in "$HOME/Scripts" "$HOME/contenedores" "$HOME/hugo/web" "$HOME/.cache/kopia-untracked-staging/pollo"; do
+  r=$(root "$base")
+  find "$base" \( -name node_modules -o -name .venv -o -name .git \) -prune -o -type f \( -name '.encrypted*.env' -o -name '*.encrypted.env' \) -printf "%P\0" 2>/dev/null |
+    xargs -0 -P "$(nproc)" -I{} bash -c 'una "$@"' _ "$r" "$base" {}
+done | sort | uniq -c | tee "$T/res"
+
+# Los que siguen en claro (sin cifrado al día) tienen que estar en kopia tal cual.
+echo "-- en claro:"
+RS=$(root "$HOME/Scripts"); RC=$(root "$HOME/contenedores"); export RS RC
+claro() {
+  local o n="$T/c$(echo "$1" | md5sum | cut -c1-12)"
+  case "$1" in
+    "$HOME"/Scripts/*) o="$RS/${1#"$HOME"/Scripts/}" ;;
+    "$HOME"/contenedores/*) o="$RC/${1#"$HOME"/contenedores/}" ;;
+    *) if [ "$(git -C "$(dirname "$1")" ls-files -- "$1" 2>/dev/null)" ]; then echo "ok (versionado en git)"
+       else echo "fuera de las carpetas de kopia: $1"; fi; return ;;
+  esac
+  if ! kopia show "$o" >"$n" 2>/dev/null; then echo "NO EN KOPIA  $1"
+  elif cmp -s "$n" "$1"; then echo "ok"
+  else echo "ok (el vivo ha cambiado) $1"; fi
+}
+export -f claro
+"$(dirname "$(readlink -f "$0")")/env-cifrar" estado | grep -E '^(SIN CIFRAR|CIFRADO DESFASADO) .*/' | sed 's|^[^/]*||' | tr '\n' '\0' |
+  xargs -0 -P "$(nproc)" -I{} bash -c 'claro "$1"' _ {} | sort | uniq -c | tee "$T/res2"
+! grep -qE "NO EN KOPIA|NO DESCIFRA|VACÍO" "$T/res" "$T/res2"

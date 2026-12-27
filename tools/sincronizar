@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""sincronizar: reparte las herramientas de Scripts/tools a los proyectos que llevan copia (tools/copias.conf).
+
+  sincronizar              dice qué copias difieren o faltan (código 1 si hay alguna)
+  sincronizar --aplicar    las actualiza; no toca las que tengan cambios sin commitear. El commit es aparte
+  sincronizar --buscar     lista otras copias en ~/gits/pollo que no están en copias.conf
+
+Se edita siempre el original de tools/. Solo usa la biblioteca estándar.
+"""
+import filecmp
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+HOME = Path.home()
+ALIAS = {"sops_env.py": "sopsdotenv/sopsdotenv.py"}  # nombre con el que se copia -> original
+SALTAR = {".git", "node_modules", "venv", ".venv", "site-packages", "__pycache__", "build", "python_venv"}
+
+
+def copias():
+    for linea in (TOOLS / "copias.conf").read_text().splitlines():
+        linea = linea.split("#")[0].strip()
+        if linea:
+            origen, destino = (x.strip() for x in linea.split("->"))
+            yield TOOLS / origen, HOME / destino
+
+
+def con_cambios(p):
+    r = subprocess.run(["git", "-C", str(p.parent), "status", "--porcelain", "--", p.name],
+                       capture_output=True, text=True)
+    return bool(r.stdout.strip())
+
+
+def repartir(aplicar):
+    pendientes = 0
+    for origen, destino in copias():
+        corto = f"~/{destino.relative_to(HOME)}"
+        if destino.exists() and filecmp.cmp(origen, destino, shallow=False):
+            continue
+        if not aplicar:
+            print(f"{'difiere' if destino.exists() else 'falta':8} {corto}")
+        elif destino.exists() and con_cambios(destino):
+            print(f"SALTADA  {corto}: tiene cambios sin commitear")
+        elif not destino.parent.parent.is_dir():
+            print(f"SALTADA  {corto}: no está el proyecto")
+        else:
+            destino.parent.mkdir(exist_ok=True)
+            shutil.copy(origen, destino)
+            print(f"copiada  {corto}")
+            continue
+        pendientes += 1
+    return pendientes
+
+
+def buscar():
+    conocidas = {d for _, d in copias()}
+    nombres = {Path(o).name: o for o in ("tg_run", "sopsdotenv/sopsdotenv.py")} | ALIAS
+    for raiz, dirs, ficheros in os.walk(HOME / "gits/pollo"):
+        dirs[:] = [d for d in dirs if d not in SALTAR]
+        for f in nombres.keys() & set(ficheros):
+            p = Path(raiz) / f
+            if p not in conocidas:
+                igual = filecmp.cmp(TOOLS / nombres[f], p, shallow=False)
+                print(f"{'igual' if igual else 'distinta':8} ~/{p.relative_to(HOME)}")
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args == ["--buscar"]:
+        buscar()
+    elif args in ([], ["--aplicar"]):
+        sys.exit(1 if repartir(bool(args)) else 0)
+    else:
+        sys.exit(__doc__)
