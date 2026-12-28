@@ -31,6 +31,13 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     discos)   # reparto del espacio por categoría en JSON, para la misma web (solo lectura, tarda minutos)
         exec nice -n 15 ionice -c3 /usr/bin/python3 "$HOME/Scripts/kopia/recolectar_discos.py" </dev/null
         ;;
+    "sec-pollo avisos")   # avisos de seguridad en JSON para la web de pepecono (sudoers.d/sec-pollo)
+        exec sudo -n /usr/local/bin/sec-pollo avisos
+        ;;
+    "sec-pollo aceptar-id "*|"sec-pollo reactivar "*)   # solo un ID exacto de 16 hexadecimales
+        [[ "$SSH_ORIGINAL_COMMAND" =~ ^sec-pollo\ (aceptar-id|reactivar)\ ([0-9a-f]{16})$ ]] || { echo "Comando no permitido" >&2; exit 1; }
+        exec sudo -n /usr/local/bin/sec-pollo "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+        ;;
     log)
         mkdir -p "$STATUS_DIR"
         cat "$STATUS_DIR/Snapshot_arcolinux.log" 2>/dev/null
