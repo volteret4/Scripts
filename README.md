@@ -1,6 +1,32 @@
 # Scripts
 
-> Scripts con  hotkey propio
+Scripts sueltos para el día a día en Linux: menús de rofi y dmenu, música, tareas y calendario, búsquedas en webs y mantenimiento.
+
+**[Instalación](#instalación)** · **[Uso](#uso)** · [Documentación](https://volteret4.github.io/docs/proyectos/scripts/)
+
+> Están hechos a medida de mis equipos. Revisa las rutas antes de usar uno.
+
+## Instalación
+
+```bash
+git clone --depth 1 https://github.com/volteret4/Scripts.git ~/Scripts
+```
+
+Muchos esperan estar en `~/Scripts`. Cada uno usa sus propias herramientas (`rofi`, `playerctl`, `jq`…): mira su cabecera.
+
+## Uso
+
+| Carpeta | Contenido |
+|---|---|
+| `menus/` | Menús de rofi y dmenu |
+| `Musica/` | Reproductores, blogs, playlists y mover música |
+| `utilities/` | Búsquedas en webs, avisos, cron y utilidades varias |
+| `snippets/` | Tareas y utilidades pequeñas |
+| `kopia/`, `boot/` | Copias de seguridad y arranque |
+
+Cada carpeta está explicada en [doc_scripts](https://volteret4.github.io/doc_scripts/scripts/).
+
+### Scripts con atajo de teclado propio
  
 
 - android/join_alarma.sh
