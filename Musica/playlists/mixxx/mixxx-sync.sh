@@ -13,9 +13,12 @@
 
 sync_crates="$(dirname "$(readlink -f "$0")")/sync_crates.py"
 sync_ratings="$(dirname "$(readlink -f "$0")")/sync_ratings.py"
+sync_playlists="$HOME/gits/pollo/hass/modo-dj/sync_playlists.py"  # playlists iguales en todos los equipos
 
 python3 "$sync_crates" --quiet --notify
+python3 "$sync_playlists" --cron
 python3 "$sync_ratings" --quiet --notify
 pasuspender -- mixxx "$@" || mixxx "$@"
 python3 "$sync_crates" --quiet
+python3 "$sync_playlists" --cron
 python3 "$sync_ratings" --quiet --notify
