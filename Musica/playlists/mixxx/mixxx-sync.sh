@@ -18,7 +18,7 @@ sync_playlists="$HOME/gits/pollo/hass/modo-dj/sync_playlists.py"  # playlists ig
 python3 "$sync_crates" --quiet --notify
 python3 "$sync_playlists" --cron
 python3 "$sync_ratings" --quiet --notify
-# Con todo o solo con las bailables: lo dice la web Bailables, o MIXXX_MODO=todo|bailables
+# Tipo de sesión (con todo o solo las bailables): lo dice la web Bailables, o MIXXX_MODO=podcast|awakenings|dj
 python3 "$HOME/gits/pollo/hass/modo-dj/coleccion.py" --modo "${MIXXX_MODO:-auto}" -- \
     sh -c 'pasuspender -- mixxx "$@" || mixxx "$@"' mixxx "$@"
 python3 "$sync_crates" --quiet
